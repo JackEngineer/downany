@@ -713,6 +713,37 @@ def test_non_youtube_media_rejection_does_not_start_youtube_reparse_loop(tmp_pat
     assert len(factory.instances) == 1
 
 
+@pytest.mark.parametrize("retry_fails", [False, True])
+def test_generic_cloudflare_retries_once_with_impersonation(tmp_path, retry_fails):
+    url = "https://example.com/video"
+    staging = tmp_path / "task-1"
+    staging.mkdir()
+    main = staging / "media.mp4"
+    main.write_bytes(b"media")
+    error = RuntimeError('ERROR: [generic] Got HTTP Error 403 caused by Cloudflare anti-bot challenge; try again with --extractor-args "generic:impersonate"')
+    factory = FakeYDLFactory(error, error if retry_fails else _info(main))
+    if retry_fails:
+        with pytest.raises(DownloadError, match="Cloudflare"):
+            _download(tmp_path, factory, url=url)
+    else:
+        result, _, _ = _download(tmp_path, factory, url=url)
+        assert result.main_file == main.resolve()
+    assert len(factory.instances) == 2
+    first, second = factory.option_snapshots
+    assert "extractor_args" not in first
+    assert second["extractor_args"]["generic"]["impersonate"] == [""]
+    for key in ("format", "outtmpl", "http_headers", "noplaylist"):
+        assert first[key] == second[key]
+
+
+def test_generic_missing_impersonation_dependency_does_not_retry(tmp_path):
+    error = RuntimeError('ERROR: [generic] Got HTTP Error 403 caused by Cloudflare anti-bot challenge; how to install the required impersonation dependency; generic:impersonate')
+    factory = FakeYDLFactory(error)
+    with pytest.raises(DownloadError):
+        _download(tmp_path, factory, url="https://example.com/video")
+    assert len(factory.instances) == 1
+
+
 @pytest.mark.parametrize("mode", ["none", "inherit"])
 def test_twitter_primary_and_fallback_obey_explicit_login_policy(tmp_path, mode):
     url = "https://x.com/user/status/123"

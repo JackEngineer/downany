@@ -545,6 +545,23 @@ class Downloader:
                         preexisting_files,
                     )
             except Exception as exc:
+                message = str(exc).lower()
+                if (
+                    attempt == 0
+                    and "[generic]" in message
+                    and "cloudflare anti-bot challenge" in message
+                    and "generic:impersonate" in message
+                    and "required impersonation dependency" not in message
+                ):
+                    # Only opt in after the extractor explicitly recommends it.
+                    extractor_args = dict(ydl_options.get("extractor_args") or {})
+                    generic_args = dict(extractor_args.get("generic") or {})
+                    if "impersonate" not in generic_args:
+                        generic_args["impersonate"] = [""]
+                        extractor_args["generic"] = generic_args
+                        ydl_options = {**ydl_options, "extractor_args": extractor_args}
+                        logger.warning("网页请求被拒绝，使用浏览器兼容请求重试一次")
+                        continue
                 if attempt == 0 and _is_retryable_youtube_network_error(url, exc):
                     logger.warning("YouTube 媒体地址暂时失效，正在重新解析并续传一次")
                     continue
