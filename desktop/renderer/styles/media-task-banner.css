@@ -206,7 +206,8 @@
 
 .media-task-banner input.media-task-banner__title-input:focus {
   border-color: var(--color-focus-ring);
-  box-shadow: 0 0 0 2px var(--color-focus-ring);
+  outline: 2px solid var(--material-action-media-focus-outer);
+  outline-offset: 2px;
 }
 
 .media-task-banner__meta {

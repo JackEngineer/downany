@@ -27,3 +27,16 @@ textarea,
 select {
   font: inherit;
 }
+
+/* Native keyboard affordances apply to every renderer window. */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+:where(input, textarea) { caret-color: var(--color-accent); }
+::selection { background: var(--color-accent-soft); color: var(--color-text-primary); }
+:where(button, input, select, textarea, summary) { scroll-margin-block: 16px; }
+:where(.field-error, .error, .toast p, .gate p) { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}

@@ -265,7 +265,7 @@ describe("MediaTaskBanner", () => {
       /\.media-task-banner input\.media-task-banner__title-input\s*\{[^}]*background:\s*var\(--task-glass-tint,[^}]*color:\s*var\(--color-text-on-media\);/s,
     );
     expect(mediaBannerStyles).toMatch(
-      /\.media-task-banner input\.media-task-banner__title-input:focus(?:-visible)?\s*\{[^}]*border-color:\s*var\(--color-focus-ring\);[^}]*box-shadow:\s*0 0 0 2px var\(--color-focus-ring\);/s,
+      /\.media-task-banner input\.media-task-banner__title-input:focus(?:-visible)?\s*\{[^}]*border-color:\s*var\(--color-focus-ring\);[^}]*outline:\s*2px solid var\(--material-action-media-focus-outer\);/s,
     );
   });
 

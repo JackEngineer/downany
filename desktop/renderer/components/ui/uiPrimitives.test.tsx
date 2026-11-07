@@ -115,6 +115,7 @@ describe("UI primitives", () => {
     expect(uiStyles).toContain(".ui-button:focus-visible");
     expect(uiStyles).toContain(".ui-icon-button:focus-visible");
     expect(uiStyles).toContain(".ui-filter-tab:focus-visible");
-    expect(uiStyles).toContain("box-shadow: 0 0 0 2px var(--color-focus-ring);");
+    expect(uiStyles).toContain("outline: 2px solid var(--color-focus-ring);");
+    expect(uiStyles).not.toMatch(/outline:\s*0;[^}]*box-shadow:\s*0 0 0/s);
   });
 });

@@ -157,12 +157,33 @@
       .empty strong { color: #e5e5ea; font-size: 14px; font-weight: 500; }
       .status { padding: 8px 16px; min-height: 30px; }
       @media (max-width: 850px) { .media-visual { width: 88px; height: 58px; } .media-actions { max-width: 100px; } }
+      /* Keep the capture window usable at narrow desktop sizes. */
+      input, button { font: inherit; }
+      .toolbar { flex-wrap: wrap; }
+      .toolbar input { min-width: 160px; min-height: 36px; }
+      .panel-header { flex-wrap: wrap; }
+      .panel-header > label { white-space: nowrap; }
+      .scope-tabs { flex-wrap: wrap; }
+      .media-actions { flex-wrap: wrap; }
+      .media-body, .list li label { min-width: 0; }
+      .media-title, .media-facts, .status { overflow-wrap: anywhere; }
+      .status { padding: 10px 16px; min-height: 36px; color: #b5b5bb; }
+      .empty { color: #b5b5bb; line-height: 1.65; }
+      button:focus-visible, input:focus-visible { outline: 2px solid #78bfff; outline-offset: 3px; }
+      ::selection { background: #164b78; color: #fff; }
+      input { caret-color: #78bfff; }
+      @media (max-width: 700px) {
+        .toolbar input { flex-basis: 100%; }
+        .media-visual { width: 80px; height: 48px; }
+        .list li.media-card { flex-wrap: wrap; }
+        .media-actions { margin-left: auto; }
+      }
     </style>
   </head>
   <body>
     <div class="shell">
       <div class="toolbar">
-        <input id="urlInput" type="url" placeholder="输入页面 URL…" />
+        <input id="urlInput" type="url" placeholder="输入页面 URL…" aria-label="页面网址" />
         <button id="goBtn" type="button">前往</button>
         <button id="retryOriginal" type="button" hidden>继续下载此作品</button>
           <button id="enqueueBtn" type="button" class="primary" disabled>下载已选 0 项</button>
@@ -181,7 +202,7 @@
           <label><input id="selectAll" type="checkbox" /> 全选</label>
         </div>
         <ul id="mediaList" class="list"></ul>
-        <div id="status" class="status"></div>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
       </div>
     </div>
     <script src="extractView.js"></script>

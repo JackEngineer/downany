@@ -48,7 +48,8 @@
 }
 
 .action-bar .ui-button--primary:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-focus-ring);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .action-bar__recognize {
@@ -217,8 +218,8 @@
 }
 
 .net-search-form > select:focus-visible {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 2px var(--color-focus-ring);
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 .net-search-form > .ui-text-field {
@@ -410,7 +411,7 @@
 .action-bar-options__panel legend { margin-bottom: 8px; font-size: 12px; color: var(--color-text-secondary); }
 .action-bar-options__choice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 6px; cursor: pointer; border-radius: 6px; }
 .action-bar-options__choice:hover { background: var(--color-surface-control-hover); }
-.action-bar-options__choice input { margin-top: 3px; accent-color: var(--color-focus-ring); }
+.action-bar-options__choice input { margin-top: 3px; accent-color: var(--color-accent); }
 .action-bar-options__choice b { display: block; font-size: 13px; font-weight: 500; }
 .action-bar-options__choice small { display: block; margin-top: 4px; color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; }
 @media (max-width: 760px) { .action-bar-options__panel { width: min(300px, calc(100vw - 32px)); } }

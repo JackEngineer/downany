@@ -49,6 +49,7 @@ export const en = {
   "action.open": "Open",
   "action.retry": "Retry",
   "action.downloadAgain": "Download again",
+  "action.processing": "Processing…",
   "action.cancel": "Cancel",
   "action.cancelDownload": "Cancel download",
   "action.remove": "Remove",

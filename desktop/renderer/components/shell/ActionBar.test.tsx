@@ -130,7 +130,7 @@ describe("ActionBar", () => {
     expect(quietPrimaryRule?.[1]).toContain("box-shadow: none;");
     expect(focusedPrimaryRule).not.toBeNull();
     expect(focusedPrimaryRule?.[1]).toContain(
-      "box-shadow: 0 0 0 2px var(--color-focus-ring);",
+      "outline: 2px solid var(--color-focus-ring);",
     );
   });
 

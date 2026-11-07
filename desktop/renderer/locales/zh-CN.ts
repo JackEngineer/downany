@@ -47,6 +47,7 @@ export const zhCN = {
   "action.open": "打开",
   "action.retry": "重试",
   "action.downloadAgain": "重新下载",
+  "action.processing": "正在处理…",
   "action.cancel": "取消",
   "action.cancelDownload": "取消下载",
   "action.remove": "移除",
