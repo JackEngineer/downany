@@ -32,6 +32,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("PlaylistGroupCard atomic actions", () => {
+  it("closes the compact action menu before showing deletion confirmation", () => {
+    const { container } = render(<ul><PlaylistGroupCard tasks={[groupTask("first", "paused")]} compactActions initiallyExpanded={false} /></ul>);
+    const menu = container.querySelector("details")!;
+    menu.open = true;
+    fireEvent.click(groupButton("删除"));
+    expect(menu.open).toBe(false);
+    expect(screen.getByRole("button", { name: "返回" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "确认删除" })).toBeEnabled();
+    expect(requestMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    expect(screen.queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument();
+    expect(menu.querySelector("summary")).toHaveFocus();
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
   it("reports the applied action even if the following refresh fails", async () => {
     useAppStore.setState({ tasks: [groupTask("first", "pending")] });
     requestMock.mockResolvedValueOnce({ action: "pause", applied: [{ taskId: "first", status: "paused" }], deferred: [], skipped: [] })

@@ -2,7 +2,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { taskFixture } from "../../test/taskFixture";
-import { buildTaskContextTemplate } from "./TaskActionsMenu";
+import { buildTaskContextTemplate, calculateTaskMenuPosition } from "./TaskActionsMenu";
 
 afterEach(cleanup);
 
@@ -23,5 +23,23 @@ describe("priority menu scope", () => {
   it("does not offer priority changes for a completed result", () => {
     const items = buildTaskContextTemplate(taskFixture({ status: "completed" }));
     expect(items.some((item) => item.id?.startsWith("priority-"))).toBe(false);
+  });
+});
+
+
+describe("menu anchor clipping", () => {
+  const trigger = {left: 400, right: 438, top: 200, bottom: 238} as DOMRect;
+  const menu = {width: 196, height: 300};
+  it.each([
+    {left: 150, right: 760, top: 250, bottom: 560},
+    {left: 150, right: 760, top: 0, bottom: 200},
+    {left: 450, right: 760, top: 0, bottom: 560},
+    {left: 150, right: 400, top: 0, bottom: 560},
+  ])("closes an anchor fully hidden by a scrolling ancestor", clip => {
+    expect(calculateTaskMenuPosition(trigger, menu, 760, 560, [clip])).toBeNull();
+  });
+  it("keeps partially visible anchors usable", () => {
+    expect(calculateTaskMenuPosition(trigger, menu, 760, 560,
+      [{left: 150, right: 760, top: 220, bottom: 560}])).not.toBeNull();
   });
 });

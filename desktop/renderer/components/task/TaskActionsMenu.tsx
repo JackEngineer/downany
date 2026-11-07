@@ -74,12 +74,15 @@ export function calculateTaskMenuPosition(
   menu: Pick<DOMRect, "width" | "height">,
   viewportWidth: number,
   viewportHeight: number,
+  clipBounds: ReadonlyArray<{ left: number; top: number; right: number; bottom: number }> = [],
 ): TaskMenuPosition | null {
   if (
     trigger.bottom <= 0 ||
     trigger.top >= viewportHeight ||
     trigger.right <= 0 ||
-    trigger.left >= viewportWidth
+    trigger.left >= viewportWidth ||
+    clipBounds.some(clip => trigger.bottom <= clip.top || trigger.top >= clip.bottom ||
+      trigger.right <= clip.left || trigger.left >= clip.right)
   ) {
     return null;
   }
@@ -336,6 +339,18 @@ export function TaskActionsMenu({
     const menu = menuRef.current;
     if (!trigger || !menu) return;
     const menuRect = menu.getBoundingClientRect();
+    const clipBounds = [];
+    for (let parent = trigger.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const rect = parent.getBoundingClientRect();
+      const clips = (overflow: string) => ["auto", "scroll", "hidden", "clip"].includes(overflow);
+      clipBounds.push({
+        left: clips(style.overflowX) ? rect.left : -Infinity,
+        right: clips(style.overflowX) ? rect.right : Infinity,
+        top: clips(style.overflowY) ? rect.top : -Infinity,
+        bottom: clips(style.overflowY) ? rect.bottom : Infinity,
+      });
+    }
     const nextPosition = calculateTaskMenuPosition(
       trigger.getBoundingClientRect(),
       {
@@ -344,6 +359,7 @@ export function TaskActionsMenu({
       },
       window.innerWidth,
       window.innerHeight,
+      clipBounds,
     );
     if (!nextPosition) {
       setPosition(null);

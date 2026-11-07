@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { t, useLocale } from "../i18n";
 import { request } from "../lib/api";
@@ -40,6 +40,11 @@ export function PlaylistGroupCard({ tasks, queueControls, initiallyExpanded = tr
   const [removing, setRemoving] = useState(false);
   const [acting, setActing] = useState(false);
   const actionPending = useRef(false);
+  const actionMenu = useRef<HTMLDetailsElement>(null);
+  const deleteConfirmation = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirmDelete && compactActions) deleteConfirmation.current?.querySelector("button")?.focus();
+  }, [confirmDelete, compactActions]);
   const ordered = useMemo(() => sortGroupTasks(tasks), [tasks]);
   const title = ordered[0]?.group_title || t("group.title", locale);
   const groupId = (ordered[0]?.group_id || "").trim();
@@ -148,7 +153,11 @@ export function PlaylistGroupCard({ tasks, queueControls, initiallyExpanded = tr
               type="button"
               className="ghost-btn danger-btn"
               disabled={acting || removing}
-              onClick={() => setConfirmDelete(true)}
+              onClick={(event) => {
+                const menu = event.currentTarget.closest("details");
+                if (menu) menu.open = false;
+                setConfirmDelete(true);
+              }}
             >
               {t("action.delete", locale)}
             </button>
@@ -174,14 +183,14 @@ export function PlaylistGroupCard({ tasks, queueControls, initiallyExpanded = tr
             </span>
           </div>
         </button>
-        <div className="playlist-group-actions">{compactActions ? <details className="wb-group-menu"><summary aria-label={`更多合集操作 ${title}`} title="更多合集操作"><Icon name="more" size={18}/></summary><div className="wb-group-menu-panel">{groupActions}</div></details> : groupActions}
+        <div className="playlist-group-actions">{compactActions ? <details ref={actionMenu} className="wb-group-menu"><summary aria-label={`更多合集操作 ${title}`} title="更多合集操作"><Icon name="more" size={18}/></summary><div className="wb-group-menu-panel">{groupActions}</div></details> : groupActions}
         </div>
       </div>
       <div className="playlist-group-progress" aria-hidden>
         <div style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
       </div>
       {confirmDelete ? (
-        <div className="playlist-group-delete" role="group" aria-label={t("group.confirmLabel", locale)}>
+        <div ref={deleteConfirmation} className="playlist-group-delete" role="group" aria-label={t("group.confirmLabel", locale)}>
           <div className="playlist-group-delete-copy">
             <strong>{t("group.confirmTitle", locale)}</strong>
             <p className="muted">
@@ -208,6 +217,7 @@ export function PlaylistGroupCard({ tasks, queueControls, initiallyExpanded = tr
               onClick={() => {
                 setConfirmDelete(false);
                 setDeleteFiles(false);
+                actionMenu.current?.querySelector("summary")?.focus();
               }}
             >
               {t("action.back", locale)}
