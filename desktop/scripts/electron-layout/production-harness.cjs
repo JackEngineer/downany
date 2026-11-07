@@ -25,6 +25,8 @@ function createProductionLayoutHarness() {
   const searchResults = createFixtureSearchResults();
   let handlersInstalled = false;
   let win = null;
+  const requests = [];
+  const rendererErrors = [];
 
   app.setPath("userData", path.join(tempDir, "user-data"));
 
@@ -32,7 +34,9 @@ function createProductionLayoutHarness() {
     if (handlersInstalled) return;
     handlersInstalled = true;
     ipcMain.handle("layout-fixture:request", (_event, method, payload = {}) => {
+      requests.push({ method, payload });
       if (method === "app.getSnapshot") return snapshot;
+      if (method === "history.list") return { items: [], total: 0 };
       if (method === "settings.get") return snapshot.settings;
       if (method === "app.runMigration") return { status: "skipped" };
       if (method === "download.parseUrls") {
@@ -88,10 +92,18 @@ function createProductionLayoutHarness() {
         contextIsolation: true,
         nodeIntegration: false,
         backgroundThrottling: false,
+        partition: `layout-${path.basename(tempDir)}`,
       },
     });
+    win.webContents.session.webRequest.onBeforeRequest(
+      { urls: ["http://*/*", "https://*/*"] },
+      (_details, done) => done({ cancel: true }),
+    );
+    win.webContents.on("console-message", (_event, level, message) => {
+      if (level >= 3) rendererErrors.push(message);
+    });
     await win.loadFile(path.join(__dirname, "..", "..", "dist", "index.html"));
-    await win.webContents.insertCSS(".ui-button { transition: none !important; }");
+    await win.webContents.insertCSS(".ui-button, .wb-video-result * { transition: none !important; } .wb-video-result { animation: none !important; }");
     return win;
   }
 
@@ -102,6 +114,15 @@ function createProductionLayoutHarness() {
       "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
       true,
     );
+  }
+
+  async function capture(name) {
+    const root = process.env.DOWNANY_LAYOUT_SCREENSHOT_DIR;
+    if (!root || !win || win.isDestroyed()) return "";
+    fs.mkdirSync(root, { recursive: true });
+    const target = path.join(root, `${name}-fixture.png`);
+    fs.writeFileSync(target, (await win.capturePage()).toPNG());
+    return target;
   }
 
   async function dispose() {
@@ -142,7 +163,7 @@ function createProductionLayoutHarness() {
     ]);
   }
 
-  return { open, resize, dispose, tempDir };
+  return { open, resize, dispose, capture, tempDir, requests, rendererErrors };
 }
 
 module.exports = { createProductionLayoutHarness };

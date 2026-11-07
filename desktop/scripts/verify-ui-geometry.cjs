@@ -9,6 +9,7 @@ const {
 } = require("./electron-layout/production-harness.cjs");
 const {
   verifyProductionPath,
+  verifyGalleryMediaStates,
 } = require("./electron-layout/production-verify.cjs");
 const {
   assert,
@@ -249,13 +250,14 @@ async function run() {
     assert(focus.boxShadow.includes("inset"), "媒体动作缺少内高光", focus);
     assert(focus.backdropFilter === "none", "减少透明时仍启用了 backdrop-filter", focus);
 
+    const mediaStates = await verifyGalleryMediaStates(win);
     const production = await verifyProductionPath(productionHarness, {
       networkSearchScreenshotPath:
         process.env.DOWNANY_NETWORK_SEARCH_SCREENSHOT || "",
     });
 
     process.stdout.write(
-      `${JSON.stringify({ ok: true, retainedDataRoot: productionHarness.tempDir, gallery: { geometry, focus }, production }, null, 2)}\n`,
+      `${JSON.stringify({ ok: true, retainedDataRoot: productionHarness.tempDir, gallery: { geometry, focus, mediaStates }, production }, null, 2)}\n`,
     );
   } finally {
     await runBestEffortCleanup([

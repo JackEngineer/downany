@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { assert, waitFor } = require("./verification-utils.cjs");
-const { verifyKeyPaths } = require("./key-path-verify.cjs");
+const { verifyKeyPaths, inspectAction } = require("./key-path-verify.cjs");
 
 const VIEWPORT_WIDTH = 760;
 const PRODUCTION_SMALL_HEIGHT = 560;
@@ -26,63 +26,47 @@ function assertOpaqueRgb(color, expected, message, details) {
 }
 
 async function inspectProductionGeometry(win) {
-  return win.webContents.executeJavaScript(
-    `(() => {
-      const shell = document.querySelector(".window-shell");
-      const main = document.querySelector(".window-main");
-      const list = main?.querySelector(":scope > .download-list");
-      const banners = [...(list?.querySelectorAll(":scope > .media-task-banner") ?? [])];
-      const rectOf = (element) => {
-        const rect = element.getBoundingClientRect();
-        return {
-          left: rect.left,
-          top: rect.top,
-          right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height,
-        };
-      };
-      return {
-        entryPath: location.pathname,
-        fixturePreload: window.api?.__layoutFixture === true,
-        platform: window.api?.platform ?? null,
-        shellPresent: shell instanceof HTMLElement,
-        taskListPresent: list instanceof HTMLElement,
-        galleryPresent: Boolean(document.querySelector(".design-system-gallery")),
-        viewport: {
-          width: window.innerWidth,
-          height: window.innerHeight,
-          clientWidth: document.documentElement.clientWidth,
-          scrollWidth: document.documentElement.scrollWidth,
-        },
-        main: main instanceof HTMLElement ? rectOf(main) : null,
-        list: list instanceof HTMLElement ? rectOf(list) : null,
-        bannerRects: banners.map(rectOf),
-        bannerIds: banners.map((banner) => banner.id),
-      };
-    })()`,
-    true,
-  );
+  return win.webContents.executeJavaScript(`(() => {
+    const rectOf = element => { const r = element.getBoundingClientRect(); return {
+      left:r.left, top:r.top, right:r.right, bottom:r.bottom, width:r.width, height:r.height,
+    }; };
+    const shell = document.querySelector(".current-shell");
+    const list = document.querySelector(".current-task-table .task-list");
+    const inspector = document.querySelector(".current-inspector");
+    return {
+      entryPath:location.pathname, fixturePreload:window.api?.__layoutFixture === true,
+      platform:window.api?.platform, shellPresent:Boolean(shell), taskListPresent:Boolean(list),
+      inspectorPresent:Boolean(inspector), galleryPresent:Boolean(document.querySelector(".design-system-gallery")),
+      viewport:{width:innerWidth,height:innerHeight,clientWidth:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth},
+      regions:[...document.querySelectorAll(".current-sidebar,.current-task-table,.current-inspector,.wb-new-download")].map(rectOf),
+      rows:[...(list?.querySelectorAll(".task-row") ?? [])].map(rectOf),
+      rowIds:[...(list?.querySelectorAll(".task-row") ?? [])].map(row=>row.id),
+      scrolling:{list:list && getComputedStyle(list).overflowY,inspector:inspector && getComputedStyle(inspector).overflowY},
+    };
+  })()`,true);
 }
 
 function assertProductionGeometry(geometry, width, height) {
   assert(geometry.entryPath.endsWith("/index.html"), "生产验收没有加载 index.html", geometry);
   assert(geometry.fixturePreload, "生产验收没有接入隔离 preload fixture", geometry);
-  assert(geometry.shellPresent, "生产入口没有渲染真实 Shell", geometry);
-  assert(geometry.taskListPresent, "生产入口没有渲染真实 TaskList", geometry);
+  assert(geometry.shellPresent && geometry.taskListPresent && geometry.inspectorPresent, "生产入口没有渲染真实工作台与详情", geometry);
   assert(!geometry.galleryPresent, "生产验收错误加载了 Gallery", geometry);
-  assert(geometry.viewport.width === width, `生产视口宽度不是 ${width}px`, geometry);
-  assert(geometry.viewport.height === height, `生产视口高度不是 ${height}px`, geometry);
+  assert(geometry.viewport.width === width && geometry.viewport.height === height, "生产视口尺寸不匹配", geometry);
   assert(geometry.viewport.scrollWidth <= geometry.viewport.clientWidth, "生产布局产生横向溢出", geometry);
-  assert(geometry.bannerRects.length === 6, "生产 TaskList 未渲染全部 fixture 任务", geometry);
-  assert(
-    geometry.bannerRects.every(
-      (rect) => rect.left >= 0 && rect.right <= geometry.viewport.width,
-    ),
-    "生产任务横幅超出视口",
-    geometry,
-  );
+  assert(geometry.rows.length === 6, "真实任务列表未渲染全部 fixture 任务", geometry);
+  assert(new Set(geometry.rowIds).size === 6, "fixture 任务出现重复", geometry);
+  assert(geometry.regions.length === 4 && geometry.regions.every(r => r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= width + .5 && r.top >= 0 && r.bottom <= height + .5), "主区域被裁切或超出视口", geometry);
+  assert(geometry.rows.every(r => r.left >= 0 && r.right <= width + .5 && r.width > 0 && r.height > 0), "任务行超出视口", geometry);
+  assert(Object.values(geometry.scrolling).every(v => v === "auto"), "任务列表与详情未保留独立滚动", geometry);
+}
+
+async function selectTask(win, id) {
+  await win.webContents.executeJavaScript(`(() => {
+    const task = document.getElementById(${JSON.stringify("task-" + id)});
+    if (!task) throw Error("找不到任务");
+    task.click();
+  })()`,true);
+  await waitFor(win, `document.getElementById(${JSON.stringify("task-" + id)})?.getAttribute("aria-current") === "true"`, "选中任务详情");
 }
 
 async function openProductionMenu(win, bannerSelector) {
@@ -181,7 +165,7 @@ function assertProductionMenu(
 
 async function inspectProductionPseudoState(win, forcedPseudoClasses) {
   const targetSelector =
-    "#task-layout-bright .media-task-banner__primary-action";
+    ".design-system-gallery__product-queue > .media-task-banner:nth-child(3) .media-task-banner__primary-action";
   if (!win.webContents.debugger.isAttached()) {
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("DOM.enable");
@@ -228,7 +212,7 @@ async function inspectProductionMediaStates(win) {
       document.documentElement.dataset.theme = "light";
       document.documentElement.dataset.reduceTransparency = "true";
       const action = document.querySelector(
-        "#task-layout-bright .media-task-banner__primary-action",
+        ".design-system-gallery__product-queue > .media-task-banner:nth-child(3) .media-task-banner__primary-action",
       );
       if (!(action instanceof HTMLButtonElement)) {
         throw new Error("找不到生产亮图媒体动作按钮");
@@ -261,61 +245,26 @@ function assertProductionMediaStates(states) {
   }
   assert(states.focus.outlineStyle === "solid", "生产媒体动作缺少实线外焦点环", states);
   assert(states.focus.outlineWidth === "2px", "生产媒体动作外焦点环宽度错误", states);
-  assert(states.focus.outlineColor === "rgb(91, 124, 250)", "生产媒体动作外焦点环颜色错误", states);
+  assert(states.focus.outlineColor === "rgb(47, 134, 204)", "生产媒体动作外焦点环颜色错误", states);
   assert(states.focus.boxShadow.includes("rgb(11, 13, 16)"), "生产媒体动作缺少深色内焦点环", states);
   assert(states.focus.boxShadow.includes("inset"), "生产媒体动作 focus 冲掉了内高光", states);
   assert(states.focus.backdropFilter === "none", "减少透明的 focus 状态仍启用模糊", states);
 }
 
 async function openNetworkSearchWorkspace(win) {
-  const openResult = await win.webContents.executeJavaScript(
-    `new Promise((resolve) => {
-      const trigger = [...document.querySelectorAll(
-        ".action-bar button",
-      )].find(
-        (button) => button.querySelector('[data-icon="search"]'),
-      );
-      if (!(trigger instanceof HTMLButtonElement)) {
-        resolve({ triggerFound: false, modeLabels: [] });
-        return;
-      }
-      trigger.click();
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const modes = [...document.querySelectorAll(
-          '.search-popover__modes button',
-        )];
-        const networkMode = modes[1];
-        if (!(networkMode instanceof HTMLButtonElement)) {
-          resolve({
-            triggerFound: true,
-            modeLabels: modes.map((button) => button.textContent?.trim() || ""),
-          });
-          return;
-        }
-        networkMode.click();
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-          triggerFound: true,
-          modeLabels: modes.map((button) => button.textContent?.trim() || ""),
-          networkModeFound: true,
-        })));
-      }));
-    })`,
-    true,
-  );
-  assert(openResult.triggerFound, "找不到搜索入口", openResult);
-  assert(openResult.networkModeFound, "找不到网络搜索模式", openResult);
-  await waitFor(
-    win,
-    'document.querySelector(".window-main--search > .net-search-workspace") && !document.querySelector(".filter-bar") && !document.querySelector(".download-list")',
-    "独立网络搜索工作区",
-  );
+  await win.webContents.executeJavaScript(`(() => {
+    const trigger = [...document.querySelectorAll(".wb-global-nav button")].find(b => b.textContent.trim() === "搜索");
+    if (!trigger) throw Error("找不到搜索入口");
+    trigger.click();
+  })()`,true);
+  await waitFor(win, 'document.querySelector(".wb-search-view > .wb-search-workspace") && !document.querySelector(".current-task-table") && !document.querySelector(".current-inspector")', "独立网络搜索工作区");
 }
 
 async function submitFixtureNetworkSearch(win) {
   const submitResult = await win.webContents.executeJavaScript(
     `(() => {
       const input = document.querySelector(
-        '.net-search-form input[aria-label="搜索网络视频"]',
+        '.wb-unified-search input[aria-label="搜索网络视频"]',
       );
       const form = input?.closest("form");
       const submit = form?.querySelector('button[type="submit"]');
@@ -346,7 +295,7 @@ async function submitFixtureNetworkSearch(win) {
   );
   await waitFor(
     win,
-    'document.querySelectorAll(".net-result-row").length === 12 && document.querySelector(".net-results-summary")?.textContent?.includes("12 个结果")',
+    'document.querySelectorAll(".wb-video-result").length === 12 && document.querySelector(".wb-results-title")?.textContent?.includes("12 个结果")',
     "网络搜索快速结果",
   );
 }
@@ -354,14 +303,14 @@ async function submitFixtureNetworkSearch(win) {
 async function inspectNetworkSearchGeometry(win) {
   return win.webContents.executeJavaScript(
     `(() => {
-      const main = document.querySelector(".window-main--search");
-      const workspace = document.querySelector(".net-search-workspace");
-      const header = document.querySelector(".net-search-workspace__header");
-      const body = document.querySelector(".net-search-workspace__body");
-      const list = document.querySelector(".net-results-list");
-      const rows = [...document.querySelectorAll(".net-result-row")];
+      const main = document.querySelector(".wb-search-view");
+      const workspace = document.querySelector(".wb-search-workspace");
+      const header = document.querySelector(".wb-unified-search");
+      const body = document.querySelector(".wb-search-results");
+      const list = document.querySelector(".wb-video-results");
+      const rows = [...document.querySelectorAll(".wb-video-result")];
       const controls = [...document.querySelectorAll(
-        ".net-search-workspace__header button, .net-search-workspace__header input, .net-search-workspace__header select",
+        ".wb-unified-search button, .wb-unified-search input, .wb-unified-search select",
       )];
       if (!(main instanceof HTMLElement) ||
           !(workspace instanceof HTMLElement) ||
@@ -437,11 +386,13 @@ function assertNetworkSearchGeometry(geometry, expectedColumns) {
     geometry,
   );
   const first = geometry.rowRects[0];
+  const columns = geometry.rowRects.filter(r => Math.abs(r.top - first.top) < 1).length;
+  assert(columns === expectedColumns, "搜索结果列数不匹配", { expectedColumns, columns, geometry });
   const second = geometry.rowRects[1];
-  if (expectedColumns === 2) {
+  if (expectedColumns > 1) {
     assert(
       Math.abs(first.top - second.top) < 1 && second.left > first.left,
-      "宽视口没有形成双列结果布局",
+      "结果没有形成多列布局",
       geometry,
     );
   } else {
@@ -456,8 +407,8 @@ function assertNetworkSearchGeometry(geometry, expectedColumns) {
 async function inspectStickySearchHeader(win) {
   return win.webContents.executeJavaScript(
     `new Promise((resolve) => {
-      const main = document.querySelector(".window-main--search");
-      const header = document.querySelector(".net-search-workspace__header");
+      const main = document.querySelector(".wb-search-view");
+      const header = document.querySelector(".wb-unified-search");
       if (!(main instanceof HTMLElement) || !(header instanceof HTMLElement)) {
         throw new Error("找不到网络搜索滚动结构");
       }
@@ -465,7 +416,7 @@ async function inspectStickySearchHeader(win) {
       main.dispatchEvent(new Event("scroll", { bubbles: true }));
       requestAnimationFrame(() => requestAnimationFrame(() => {
         resolve({
-          mainTop: main.getBoundingClientRect().top,
+          mainTop: main.getBoundingClientRect().top + parseFloat(getComputedStyle(main).paddingTop),
           headerTop: header.getBoundingClientRect().top,
           scrollTop: main.scrollTop,
         });
@@ -476,23 +427,8 @@ async function inspectStickySearchHeader(win) {
 }
 
 async function returnToDownloadList(win) {
-  await win.webContents.executeJavaScript(
-    `(() => {
-      const back = [...document.querySelectorAll(
-        ".net-search-workspace__header button",
-      )].find((button) => button.textContent?.trim() === "返回下载列表");
-      if (!(back instanceof HTMLButtonElement)) {
-        throw new Error("找不到返回下载列表按钮");
-      }
-      back.click();
-    })()`,
-    true,
-  );
-  await waitFor(
-    win,
-    'document.querySelector(".filter-bar") && document.querySelector(".download-list") && !document.querySelector(".net-search-workspace")',
-    "返回下载列表",
-  );
+  await win.webContents.executeJavaScript(`document.querySelector('.wb-filter-strip button[title="全部任务"]').click()`,true);
+  await waitFor(win, 'document.querySelector(".current-task-table") && document.querySelector(".current-inspector") && !document.querySelector(".wb-search-workspace")', "返回任务列表");
 }
 
 async function verifyNetworkSearchWorkspace(win, screenshotPath) {
@@ -502,7 +438,9 @@ async function verifyNetworkSearchWorkspace(win, screenshotPath) {
 
   await submitFixtureNetworkSearch(win);
   const large = await inspectNetworkSearchGeometry(win);
-  assertNetworkSearchGeometry(large, 2);
+  assertNetworkSearchGeometry(large, 3);
+  await win.webContents.executeJavaScript('document.querySelector(".wb-video-result .wb-result-title").focus()',true);
+  const keyboardAdd = await inspectAction(win,".wb-video-result:first-child .wb-result-add","加入下载");
 
   let savedScreenshot = "";
   if (screenshotPath) {
@@ -524,118 +462,98 @@ async function verifyNetworkSearchWorkspace(win, screenshotPath) {
   );
 
   await returnToDownloadList(win);
-  return { initial, large, sticky, screenshotPath: savedScreenshot };
+  return { initial, large, sticky, keyboardAdd, screenshotPath: savedScreenshot };
+}
+
+async function inspectCurrentActionStates(win) {
+  const selector = ".wb-new-download";
+  await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = "light";
+    document.documentElement.dataset.reduceTransparency = "true";
+    document.querySelector(${JSON.stringify(selector)}).focus()`,true);
+  if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach("1.3");
+  await win.webContents.debugger.sendCommand("DOM.enable");
+  await win.webContents.debugger.sendCommand("CSS.enable");
+  const documentNode = await win.webContents.debugger.sendCommand("DOM.getDocument");
+  const node = await win.webContents.debugger.sendCommand("DOM.querySelector",{nodeId:documentNode.root.nodeId,selector});
+  assert(node.nodeId > 0,"Current 主操作不存在");
+  const states = {};
+  for (const [name, pseudo] of Object.entries({normal:[],hover:["hover"],active:["hover","active"],focus:["focus","focus-visible"]})) {
+    await win.webContents.debugger.sendCommand("CSS.forcePseudoState",{nodeId:node.nodeId,forcedPseudoClasses:pseudo});
+    states[name] = await win.webContents.executeJavaScript(`new Promise(resolve => setTimeout(() => {
+      const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
+      resolve({backgroundColor:style.backgroundColor,backdropFilter:style.backdropFilter,outlineStyle:style.outlineStyle,outlineWidth:style.outlineWidth,outlineColor:style.outlineColor});
+    },200))`,true);
+    assert(states[name].backdropFilter === "none", "减少透明的 Current 主操作仍启用模糊",states);
+    assertOpaqueRgb(states[name].backgroundColor,name === "normal" || name === "focus" ? [47,95,234] : [35,75,192],"Current 主操作没有使用不透明品牌实底",states);
+  }
+  assert(states.focus.outlineStyle === "solid" && states.focus.outlineWidth === "2px" && states.focus.outlineColor === "rgb(35, 75, 192)","Current 主操作缺少品牌可见焦点环",states);
+  await win.webContents.debugger.sendCommand("CSS.forcePseudoState",{nodeId:node.nodeId,forcedPseudoClasses:[]});
+  return states;
 }
 
 async function verifyProductionPath(harness, options = {}) {
   const win = await harness.open(VIEWPORT_WIDTH, PRODUCTION_SMALL_HEIGHT);
-  await waitFor(
-    win,
-    'window.api?.__layoutFixture === true && document.querySelector(".window-shell") && document.querySelectorAll(".window-main > .download-list > .media-task-banner").length === 6',
-    "生产 Shell 与任务横幅",
-  );
-
+  await waitFor(win, 'window.api?.__layoutFixture === true && document.querySelectorAll(".current-task-table .task-row").length === 6', "生产 Current 工作台");
+  await selectTask(win,"layout-pending");
   const small = await inspectProductionGeometry(win);
-  assertProductionGeometry(small, VIEWPORT_WIDTH, PRODUCTION_SMALL_HEIGHT);
+  assertProductionGeometry(small,VIEWPORT_WIDTH,PRODUCTION_SMALL_HEIGHT);
 
-  const brightMenu = await openProductionMenu(win, "#task-layout-bright");
-  assertProductionMenu(brightMenu, "top");
+  const currentActionStates = await inspectCurrentActionStates(win);
+  const triggerSelector = ".current-inspector";
+  const brightMenu = await openProductionMenu(win, triggerSelector);
+  assertProductionMenu(brightMenu,"top");
+  assert(brightMenu.menu.taskId === "layout-pending", "菜单任务与详情不一致",brightMenu);
 
-  await harness.resize(VIEWPORT_WIDTH, PRODUCTION_CONSTRAINED_HEIGHT);
-  const pendingMenu = await openProductionMenu(win, "#task-layout-pending");
-  assertProductionMenu(
-    pendingMenu,
-    "bottom",
-    VIEWPORT_WIDTH,
-    PRODUCTION_CONSTRAINED_HEIGHT,
-  );
-  assert(
-    pendingMenu.menu.scrollHeight > pendingMenu.menu.clientHeight,
-    "受限视口没有形成可验证的菜单滚动区",
-    pendingMenu,
-  );
+  await harness.resize(VIEWPORT_WIDTH,PRODUCTION_CONSTRAINED_HEIGHT);
+  // Bring the real inspector trigger into view in the independently scrollable detail pane.
+  await win.webContents.executeJavaScript(`document.querySelector('.current-inspector .task-actions-menu button').scrollIntoView({block:"center"})`,true);
+  const pendingMenu = await openProductionMenu(win,triggerSelector);
+  assertProductionMenu(pendingMenu,"top",VIEWPORT_WIDTH,PRODUCTION_CONSTRAINED_HEIGHT);
+  assert(pendingMenu.menu.scrollHeight > pendingMenu.menu.clientHeight,"受限视口没有形成可验证的菜单滚动区",pendingMenu);
 
-  await harness.resize(PRODUCTION_LARGE_WIDTH, PRODUCTION_LARGE_HEIGHT);
+  await harness.resize(PRODUCTION_LARGE_WIDTH,PRODUCTION_LARGE_HEIGHT);
+  await win.webContents.executeJavaScript('document.querySelector(".current-inspector").scrollTop = 0',true);
   const large = await inspectProductionGeometry(win);
-  assertProductionGeometry(large, PRODUCTION_LARGE_WIDTH, PRODUCTION_LARGE_HEIGHT);
-  const expandedMenu = await openProductionMenu(win, "#task-layout-pending");
-  assert(expandedMenu.menu?.visibility === "visible", "扩容后菜单不可见", expandedMenu);
-  assert(
-    expandedMenu.menu && expandedMenu.menu.height > pendingMenu.menu.height,
-    "扩容后菜单仍被旧 maxHeight 压缩",
-    { pendingMenu, expandedMenu },
-  );
-  assert(
-    expandedMenu.menu && expandedMenu.menu.top >= expandedMenu.trigger.bottom,
-    "扩容后菜单读取压缩高度导致重叠",
-    expandedMenu,
-  );
+  assertProductionGeometry(large,PRODUCTION_LARGE_WIDTH,PRODUCTION_LARGE_HEIGHT);
+  const expandedMenu = await openProductionMenu(win,triggerSelector);
+  assertProductionMenu(expandedMenu,"bottom",PRODUCTION_LARGE_WIDTH,PRODUCTION_LARGE_HEIGHT);
+  assert(expandedMenu.menu.height > pendingMenu.menu.height,"扩容后菜单仍被旧 maxHeight 压缩",{pendingMenu,expandedMenu});
 
-  await harness.resize(VIEWPORT_WIDTH, PRODUCTION_SMALL_HEIGHT);
-  await openProductionMenu(win, "#task-layout-pending");
-  const offscreen = await win.webContents.executeJavaScript(
-    `new Promise((resolve) => {
-      const main = document.querySelector(".window-main");
-      if (!(main instanceof HTMLElement)) throw new Error("找不到生产滚动容器");
-      main.scrollTop = main.scrollHeight;
-      main.dispatchEvent(new Event("scroll", { bubbles: true }));
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const trigger = document.querySelector(
-          '#task-layout-pending .task-actions-menu button[aria-label="更多操作"]',
-        );
-        const rect = trigger?.getBoundingClientRect();
-        resolve({
-          menuOpen: Boolean(document.querySelector(".task-actions-menu__panel")),
-          triggerTop: rect?.top ?? null,
-          triggerBottom: rect?.bottom ?? null,
-          scrollTop: main.scrollTop,
-        });
-      }));
-    })`,
-    true,
-  );
-  assert(offscreen.triggerBottom <= 0, "滚动后触发器没有完全离开视口", offscreen);
-  assert(!offscreen.menuOpen, "触发器完全离开视口后菜单仍保持打开", offscreen);
+  await harness.resize(VIEWPORT_WIDTH,PRODUCTION_SMALL_HEIGHT);
+  await selectTask(win,"layout-bright");
+  await openProductionMenu(win,triggerSelector);
+  const offscreen = await win.webContents.executeJavaScript(`new Promise(resolve => {
+    const main = document.querySelector(".current-inspector");
+    main.scrollTop = main.scrollHeight;
+    main.dispatchEvent(new Event("scroll",{bubbles:true}));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const r = main.querySelector('.task-actions-menu button').getBoundingClientRect();
+      resolve({menuOpen:Boolean(document.querySelector(".task-actions-menu__panel")),triggerTop:r.top,triggerBottom:r.bottom,clipTop:main.getBoundingClientRect().top,scrollTop:main.scrollTop});
+    }));
+  })`,true);
+  assert(offscreen.triggerBottom <= offscreen.clipTop,"滚动后触发器没有完全离开详情可见区域",offscreen);
+  assert(!offscreen.menuOpen,"触发器离开视口后菜单仍打开",offscreen);
 
-  await win.webContents.executeJavaScript(
-    `new Promise((resolve) => {
-      const main = document.querySelector(".window-main");
-      if (!(main instanceof HTMLElement)) throw new Error("找不到生产滚动容器");
-      main.scrollTop = 0;
-      main.dispatchEvent(new Event("scroll", { bubbles: true }));
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
-    })`,
-    true,
-  );
-  const states = await inspectProductionMediaStates(win);
-  assertProductionMediaStates(states);
-
-  await harness.resize(PRODUCTION_LARGE_WIDTH, PRODUCTION_LARGE_HEIGHT);
-  const networkSearch = await verifyNetworkSearchWorkspace(
-    win,
-    options.networkSearchScreenshotPath,
-  );
-
-  await harness.resize(VIEWPORT_WIDTH, PRODUCTION_SMALL_HEIGHT);
+  await harness.resize(PRODUCTION_LARGE_WIDTH,PRODUCTION_LARGE_HEIGHT);
+  const networkSearch = await verifyNetworkSearchWorkspace(win,options.networkSearchScreenshotPath);
+  await harness.resize(VIEWPORT_WIDTH,PRODUCTION_SMALL_HEIGHT);
   await openNetworkSearchWorkspace(win);
   await submitFixtureNetworkSearch(win);
   const narrowNetworkSearch = await inspectNetworkSearchGeometry(win);
-  assertNetworkSearchGeometry(narrowNetworkSearch, 1);
+  assertNetworkSearchGeometry(narrowNetworkSearch,2);
+  const narrowSticky = await inspectStickySearchHeader(win);
+  assert(narrowSticky.scrollTop > 0 && Math.abs(narrowSticky.headerTop - narrowSticky.mainTop) < 1,"窄窗口滚动后搜索栏不可用",narrowSticky);
+  await harness.capture("search-sticky");
   await returnToDownloadList(win);
-
-  const keyPaths = await verifyKeyPaths(win, harness);
-  return {
-    small,
-    large,
-    pendingMenu,
-    brightMenu,
-    expandedMenu,
-    offscreen,
-    states,
-    networkSearch,
-    narrowNetworkSearch,
-    keyPaths,
-  };
+  await harness.capture("current-tasks");
+  const keyPaths = await verifyKeyPaths(win,harness);
+  assert(harness.rendererErrors.length === 0,"生产验收出现 Renderer 错误",harness.rendererErrors);
+  return {small,large,pendingMenu,brightMenu,expandedMenu,offscreen,networkSearch,narrowNetworkSearch,narrowSticky,currentActionStates,keyPaths};
 }
 
-module.exports = { verifyProductionPath };
+async function verifyGalleryMediaStates(win) {
+  const states = await inspectProductionMediaStates(win);
+  assertProductionMediaStates(states);
+  return states;
+}
+module.exports = { verifyProductionPath, verifyGalleryMediaStates, assertProductionGeometry, assertNetworkSearchGeometry, assertProductionMenu };
