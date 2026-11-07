@@ -1,4 +1,5 @@
 @import "../../design-system/tokens.css";
+@import "../../design-system/current-tokens.css";
 @import "./styles/foundations.css";
 @import "./styles/ui.css";
 @import "./styles/shell.css";
@@ -915,26 +916,6 @@ html[data-theme="dark"] .settings-shell input[type="checkbox"] { background: rgb
 .settings-shell .settings-section .settings-row { padding: 8px 0; min-height: 0; }
 
 /* Settings shares the task window's restrained warm palette and reading scale. */
-.settings-shell {
-  --color-surface-window: #fbfaf8;
-  --color-surface-raised: #fff;
-  --color-accent: #be4931;
-  --color-accent-soft: #fae9e2;
-  --color-text-secondary: #62665f;
-  --color-text-tertiary: #696e65;
-  --color-success: #23774c;
-  --color-danger: #ac433a;
-}
-html[data-theme="dark"] .settings-shell {
-  --color-surface-window: #202321;
-  --color-surface-raised: #30342f;
-  --color-accent: #f08c6e;
-  --color-accent-soft: #49362e;
-  --color-text-secondary: #abb1a7;
-  --color-text-tertiary: #a4ad9f;
-  --color-success: #79c59b;
-  --color-danger: #e69a8e;
-}
 .settings-sidebar { background: var(--color-surface-control); }
 .settings-page-header p,
 .settings-row__copy small,
@@ -973,3 +954,13 @@ html[data-theme="dark"] .settings-shell {
   .settings-save-bar { padding-inline: 16px; }
   .settings-shell .settings-section { padding: 16px; }
 }
+
+/* Current: the settings window shares the product identity and semantic colors. */
+.settings-shell .settings-tabs button svg { background: var(--color-surface-control-pressed); color: var(--color-text-secondary); box-shadow: none; }
+.settings-shell .settings-tabs button.active svg { background: var(--color-accent-soft); color: var(--color-accent); }
+.settings-sidebar { background: var(--color-surface-window); }
+.settings-shell { --settings-group-fill: var(--color-surface-raised); }
+html[data-theme="dark"] .settings-shell { --settings-group-fill: var(--color-surface-raised); }
+html[data-theme] .settings-shell .settings-tabs button.active { color: var(--color-accent); }
+html[data-theme] .settings-shell input[type="checkbox"]:checked { background: var(--color-accent); }
+html[data-theme] .settings-shell input[type="checkbox"]:checked::before { background: var(--color-text-on-accent); }

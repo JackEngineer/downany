@@ -1079,6 +1079,8 @@ function registerIpc(): void {
 
 initializePrimaryInstance(gotLock, () => {
   void app.whenReady().then(async () => {
+    const currentIcon = path.join(__dirname, "current-app-icon.png");
+    if (process.platform === "darwin" && fs.existsSync(currentIcon)) app.dock?.setIcon(currentIcon);
     installLocalThumbnailProtocol();
     installThumbnailReferrerFix();
     registerIpc();

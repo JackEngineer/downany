@@ -289,3 +289,16 @@
 - 设置窗口：系统设置式彩色圆角分类图标、强调色填充选中、22px 页面标题、灰底分组卡片、24px 控件与细滚动条。
 - 验证：Vitest 88 个文件 721 项通过；`npm run build` 通过；隔离假数据截图覆盖深/浅色任务、搜索、队列、菜单、新建下载与设置窗口（截图窗口以灰色近似系统材质）；运行中的开发版以 `screencapture` 核对队列页实况。未打包、未在 Windows 验证。
 - 收尾：下载进度只保留预览下方一处（含速度与剩余时间）；搜索页与详情页隐藏横向溢出；队列、合集、历史行内图标按钮改为无边框；搜索与历史空状态增加线性符号；设置窗口开关改为 macOS 尺寸（32×19、白色滑块、无边框轨道），Telegram 与“关于与维护”分区卡片收紧为 13px 标题与 14/16px 内边距；侧栏空提示居中。另以空数据模式核对无任务工作台、队列空状态，并覆盖设置窗口全部 7 个分类。复验：Vitest 88 个文件 721 项通过，`npm run build` 通过。
+
+## Current / 汇流, user-selected revision
+
+This section supersedes the historical coral palette and top-navigation direction for the desktop acceptance candidate. The earlier sections and assets are retained as historical context.
+
+- Brand: an original generated white ribbon-d on cobalt, derived from the selected Current concept. Source raster: `assets/brand/current-app-icon.png`; optimized UI mark: `current-mark.webp`; native packaging assets in `desktop/build`. No third-party component code or artwork copied.
+- Shared tokens: `design-system/current-tokens.css`. Light: frost `#F4F6F9`, white, ink `#152432`, cobalt `#2F5FEA`. Dark: navy surfaces with a lighter blue action color to preserve contrast.
+- Structure: persistent navigation; aligned file/state/size list; contextual task inspector. State uses words plus semantic color, never color alone. Download progress, speed, amount and primary action precede metadata. Completed media retains the existing player and export tools.
+- Behavior: preserve pause/resume/cancel, explicit recovery, queue operations, history, collections, search, settings and keyboard interactions. No simulated values in product code. Respect reduced motion and visible focus.
+- Reference transfer: Figcomponents dashboard informed aligned rows and one primary action; Recent's Linear mobile example informed title-first secondary metadata; MotionSites reading-library preview informed quiet surface hierarchy; Designspells' sheet example informed restrained transitions. React Bits, Anime.js, Uiverse, Aceternity, TasteSkill and Variant were inspected as reference, without importing code or copying compositions. Decorative hero motion, glass-heavy backgrounds and glitch progress were intentionally excluded.
+- At narrow width the list sits above the inspector, both scroll independently; navigation remains available. Packaging assets are generated locally only; no installer or release is produced.
+
+Current acceptance evidence and exact reference links are documented in `docs/acceptance/current-design-qa.md`. Run `npm --prefix desktop run test:current-layout` for the active workbench's native geometry contract. The older gallery-era production geometry script is retained and is not a passing acceptance gate for this workbench.

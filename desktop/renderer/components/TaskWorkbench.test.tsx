@@ -19,6 +19,34 @@ window.api={platform:"darwin",request,media:{inspect,jobs:vi.fn().mockResolvedVa
 useAppStore.setState({tasks:[first,second],settings:settingsFixture(),connection:"connected",filter:"all",searchMode:"filter",searchQuery:"",sortOrder:"oldest",toasts:[],addFocusSignal:0,pendingAddUrls:null});});
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
 describe("production task workbench",()=>{
+ it("keeps navigation and real progress available without an unfinished preview",()=>{
+  useAppStore.setState({tasks:[taskFixture({id:"current",title:"正在下载",status:"downloading",progress:32,total_bytes:1000,downloaded_bytes:320})]});
+  const view=render(<TaskWorkbench/>);
+  expect(screen.getByRole("navigation",{name:"主要视图"})).toBeInTheDocument();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","32");
+  expect(view.container.querySelector(".video-shell")).toBeNull();
+  expect(screen.getByText("下载完成后可预览")).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"播放视频"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"设置"}));
+  expect(window.api.openSettings).toHaveBeenCalledOnce();
+ });
+ it("does not present stale speed or remaining time for paused downloads",()=>{
+  useAppStore.setState({tasks:[taskFixture({status:"paused",progress:23,speed:"2 MiB/s",eta:"00:30"})]});
+  render(<TaskWorkbench/>);
+  expect(screen.queryByText(/2 MiB\/s/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/00:30/)).not.toBeInTheDocument();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","23");
+ });
+ it("returns from a secondary page through a status filter",()=>{
+  render(<TaskWorkbench/>);
+  const navigation=within(screen.getByRole("navigation",{name:"主要视图"}));
+  fireEvent.click(navigation.getByRole("button",{name:"队列"}));
+  expect(navigation.getByRole("button",{name:"队列"})).toHaveAttribute("aria-current","page");
+  fireEvent.click(screen.getByRole("button",{name:/^已完成/}));
+  expect(screen.getByRole("region",{name:"任务列表区域"})).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:/^已完成/})).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("button",{name:"选择任务 第一段"})).toBeInTheDocument();
+ });
  it("offers the existing add dialog for an empty library without creating a task",async()=>{
   useAppStore.setState({tasks:[]});
   render(<TaskWorkbench/>);

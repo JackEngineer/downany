@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld("api", {
   platform: process.platform,
   request: (method, payload = {}) =>
     invoke("layout-fixture:request", method, payload),
+  media: {
+    inspect: async (taskId) => ({ taskId, files: [], duration: 0, error: "missing_or_unsupported" }),
+    jobs: async () => [],
+    open: noop, export: noop, cancel: noop,
+  },
+  onSettingsFocus: () => () => {},
   telegram: {
     getConfig: noop,
     bind: noop,

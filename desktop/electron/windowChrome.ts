@@ -11,8 +11,8 @@ export interface WindowBackgroundTarget {
   setBackgroundColor(color: string): void;
 }
 
-export const DARK_WINDOW_BACKGROUND = "#202321";
-export const LIGHT_WINDOW_BACKGROUND = "#f7f6f3";
+export const DARK_WINDOW_BACKGROUND = "#151E2B";
+export const LIGHT_WINDOW_BACKGROUND = "#F4F6F9";
 
 export const MAIN_WINDOW_GEOMETRY = {
   width: 1120,

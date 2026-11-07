@@ -1,4 +1,4 @@
-import mark from "../../../../assets/brand/logo-mark.svg";
+import mark from "../../../../assets/brand/current-mark.webp";
 
 /** Product identity; action icons remain in Icon.tsx. */
 export function BrandMark({ size = 24 }: { size?: number }) {
