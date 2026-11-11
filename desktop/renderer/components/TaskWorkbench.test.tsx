@@ -19,12 +19,18 @@ window.api={platform:"darwin",request,media:{inspect,jobs:vi.fn().mockResolvedVa
 useAppStore.setState({tasks:[first,second],settings:settingsFixture(),connection:"connected",filter:"all",searchMode:"filter",searchQuery:"",sortOrder:"oldest",toasts:[],addFocusSignal:0,pendingAddUrls:null});});
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
 describe("production task workbench",()=>{
+ it.each([['network','M20 7v5h-5'],['access_denied','M14 5h5v5M19 5l-8 8'],['media_tools_missing','M14 5h5v5M19 5l-8 8']])("uses the action icon for failure %s",(error_code,path)=>{
+  useAppStore.setState({tasks:[taskFixture({status:"failed",error_code})]});
+  const view=render(<TaskWorkbench/>);
+  expect(view.container.querySelector('.current-inspector .action-row > .primary svg path')).toHaveAttribute('d',path);
+ });
  it("keeps navigation and real progress available without an unfinished preview",()=>{
   useAppStore.setState({tasks:[taskFixture({id:"current",title:"正在下载",status:"downloading",progress:32,total_bytes:1000,downloaded_bytes:320})]});
   const view=render(<TaskWorkbench/>);
   expect(screen.getByRole("navigation",{name:"主要视图"})).toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","32");
   expect(view.container.querySelector(".video-shell")).toBeNull();
+  expect(view.container.querySelector(".current-progress-heading")?.textContent).toBe("32%");
   expect(screen.getByText("下载完成后可预览")).toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"播放视频"})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"设置"}));
@@ -36,6 +42,9 @@ describe("production task workbench",()=>{
   expect(screen.queryByText(/2 MiB\/s/)).not.toBeInTheDocument();
   expect(screen.queryByText(/00:30/)).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","23");
+  expect(document.querySelector(".current-inspector .status-badge")).toHaveTextContent("已暂停");
+  expect(document.querySelector(".current-progress-heading")?.textContent).toBe("23%");
+  expect(screen.getByText("进度已保留，可以继续下载。")).toBeInTheDocument();
  });
  it("returns from a secondary page through a status filter",()=>{
   render(<TaskWorkbench/>);

@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 
 export type IconName =
+  | "warning"
   | "link"
   | "plus"
   | "capture"
@@ -26,6 +27,8 @@ export interface IconProps {
 
 function glyph(name: IconName): JSX.Element {
   switch (name) {
+    case "warning":
+      return <><path d="M12 3 2 21h20L12 3Z" /><path d="M12 9v5M12 17v1" /></>;
     case "link":
       return (
         <>

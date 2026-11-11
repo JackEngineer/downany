@@ -92,7 +92,7 @@ async function verifyKeyPaths(win, harness) {
   actions.push(await inspectAction(win, ".new-download-dialog button", "解析链接", true));
   await waitFor(win, 'document.querySelector(".nd-result-list")?.textContent.includes("Layout video")', "下载确认");
   actions.push(await inspectAction(win, ".nd-footer button", "开始下载"));
-  actions.push(await inspectAction(win, ".nd-footer button", "稍后再说", true));
+  actions.push(await inspectAction(win, ".nd-footer button", "关闭", true));
   await waitFor(win, '!document.querySelector(".new-download-dialog[open]")', "关闭下载确认");
 
   // Load the real settings entry with the same isolated preload; no installed app.

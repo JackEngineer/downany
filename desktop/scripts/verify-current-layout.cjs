@@ -39,10 +39,25 @@ let win;
     return v;
   };
   await win.loadFile(path.join(__dirname,'../dist/index.html'));
+  await win.webContents.insertCSS('*,*::before,*::after { transition: none !important; animation: none !important; }');
   await waitFor(win,'document.querySelectorAll(".task-row").length===7','Current task rows');
   await click(`选择任务 ${snapshot.tasks[0].title}`);
   await settle();
   assert.equal(await evaluate('document.querySelector("[role=progressbar]").getAttribute("aria-valuenow")'),'47');
+  assert.equal(await evaluate('document.querySelector(".current-progress-heading").textContent'),'47%');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".heading-line h1")).fontWeight'),'600');
+  assert.equal(await evaluate('document.querySelector(".wb-filter-strip button").getBoundingClientRect().height'),36);
+  for (const theme of ['light','dark']) {
+    await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);await settle();
+    const selected = await evaluate(`[...document.querySelectorAll('.task-row.selected .current-task-state,.task-row.selected .current-task-size')].map(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return {text:e.textContent,display:s.display,visibility:s.visibility,opacity:s.opacity,width:r.width,height:r.height}})`);
+    assert.equal(selected[0].text,'下载中 47%');assert.equal(selected[1].text,'95.4 MB');
+    for(const item of selected){assert.notEqual(item.display,'none');assert.equal(item.visibility,'visible');assert.equal(item.opacity,'1');assert(item.width>0&&item.height>0);}
+
+    const contrasts = await evaluate(`(()=>{const lum=c=>c.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);return [...document.querySelectorAll('.primary')].map(e=>{const s=getComputedStyle(e),a=lum(s.color),b=lum(s.backgroundColor);return {text:e.textContent,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)}})})()`);
+    for (const c of contrasts) assert(c.ratio>=4.5,JSON.stringify({theme,...c}));
+    console.log(theme+' primary contrasts: '+JSON.stringify(contrasts));
+  }
+
   assert.equal(await evaluate('Boolean(document.querySelector(".video-shell"))'),false);
   for(const [w,h] of [[1120,760],[760,560],[760,400]]) {win.setContentSize(w,h);await geometry();}
   win.setContentSize(1120,760);
