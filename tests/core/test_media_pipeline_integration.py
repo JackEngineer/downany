@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import threading
 from dataclasses import dataclass
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Any
 
 import pytest
@@ -29,6 +31,16 @@ from src.sidecar.bin_paths import MediaToolchain, resolve_media_toolchain
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_TITLE = "Downany Fixture"
 FIXTURE_LANGUAGE = "zh-Hans"
+
+
+class _LocalThreadingHTTPServer(ThreadingHTTPServer):
+    """Avoid reverse-DNS getfqdn hangs on CI runners when binding 127.0.0.1."""
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host if isinstance(host, str) else socket.inet_ntoa(host)
+        self.server_port = port
 
 
 class _SilentAssetHandler(SimpleHTTPRequestHandler):
@@ -259,7 +271,7 @@ def media_fixture(tmp_path_factory: pytest.TempPathFactory):
     asset_dir = root / "served-assets"
     _generate_assets(asset_dir, toolchain)
     handler = partial(_SilentAssetHandler, directory=str(asset_dir))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = _LocalThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host, port = server.server_address[:2]

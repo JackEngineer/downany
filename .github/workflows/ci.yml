@@ -34,10 +34,10 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Run pytest (sidecar first)
         # Sidecar subprocess tests have hung Windows CI before; isolate them
-        # with a tighter timeout and visible names before the rest of the suite.
-        run: pytest tests/sidecar -vv --timeout=30 --tb=short
+        # with visible names before the rest of the suite.
+        run: pytest tests/sidecar -vv --timeout=60 --tb=short
       - name: Run pytest (core data cli)
-        run: pytest tests/core tests/data tests/cli -vv --timeout=30 --tb=short
+        run: pytest tests/core tests/data tests/cli -vv --timeout=60 --tb=short
 
   desktop:
     strategy:
