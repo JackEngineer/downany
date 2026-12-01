@@ -57,7 +57,21 @@ jobs:
           tests/core/test_task_action_properties.py
           tests/core/test_task_actions.py
           -q --timeout=60 --tb=short
-      - name: Run pytest (core windows rest half a)
+      # Half a hung ~6m after concurrency went green; split output vs manager/public.
+      - name: Run pytest (core windows half a output)
+        if: matrix.os == 'windows-latest'
+        run: >
+          pytest
+          tests/core/test_local_thumbnail.py
+          tests/core/test_local_thumbnail_paths.py
+          tests/core/test_media_verifier.py
+          tests/core/test_native_dependencies.py
+          tests/core/test_output_commit.py
+          tests/core/test_output_commit_properties.py
+          tests/core/test_output_contract.py
+          tests/core/test_output_paths.py
+          -q --timeout=60 --tb=short
+      - name: Run pytest (core windows half a manager)
         if: matrix.os == 'windows-latest'
         run: >
           pytest
@@ -70,15 +84,7 @@ jobs:
           tests/core/test_downloader.py
           tests/core/test_embedded_douyin_retry.py
           tests/core/test_error_codes.py
-          tests/core/test_local_thumbnail.py
-          tests/core/test_local_thumbnail_paths.py
           tests/core/test_login_policy.py
-          tests/core/test_media_verifier.py
-          tests/core/test_native_dependencies.py
-          tests/core/test_output_commit.py
-          tests/core/test_output_commit_properties.py
-          tests/core/test_output_contract.py
-          tests/core/test_output_paths.py
           -q --timeout=60 --tb=short
       - name: Run pytest (core windows rest half b)
         if: matrix.os == 'windows-latest'
