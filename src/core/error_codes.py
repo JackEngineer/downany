@@ -4,8 +4,6 @@ from __future__ import annotations
 import re
 from typing import Union
 
-from yt_dlp.cookies import CookieLoadError
-
 NEED_LOGIN = "need_login"
 COOKIE_UNAVAILABLE = "cookie_unavailable"
 SITE_RESPONSE_UNAVAILABLE = "site_response_unavailable"
@@ -66,6 +64,15 @@ class MediaToolsMissing(OutputContractError):
 class OutputVerificationFailed(OutputContractError):
     error_code = OUTPUT_VERIFICATION_FAILED
 
+
+def _is_cookie_load_error(error: BaseException) -> bool:
+    """Recognize yt-dlp CookieLoadError without importing yt_dlp at module load."""
+    cls = type(error)
+    return cls.__name__ == "CookieLoadError" and str(getattr(cls, "__module__", "")).startswith(
+        "yt_dlp"
+    )
+
+
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (NEED_PO_TOKEN, re.compile(r"po[\s_-]?token|gvs[\s_-]?po", re.I)),
     (YTDLP_OUTDATED, re.compile(r"outdated|please update|no longer supported|update yt-dlp", re.I)),
@@ -119,7 +126,7 @@ def classify_download_error(exc_or_message: Union[BaseException, str]) -> str:
         error: BaseException | None = exc_or_message
         while error is not None and id(error) not in seen:
             seen.add(id(error))
-            cookie_load_failed |= isinstance(error, CookieLoadError)
+            cookie_load_failed |= _is_cookie_load_error(error)
             error = error.__cause__ or error.__context__
     else:
         text = str(exc_or_message or "")
