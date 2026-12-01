@@ -15,8 +15,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from yt_dlp.cookies import extract_cookies_from_browser
-
 from src.core.download_task import VideoInfo
 from src.core.douyin_public import public_douyin_id, resolve_public_douyin, PublicDouyinUnavailable
 from src.core.douyin_url import is_douyin_url, normalize_douyin_url
@@ -216,6 +214,10 @@ def _load_douyin_cookie_jar(
 
     browser_spec = (cookies_from_browser or "").strip()
     if browser_spec:
+        # Delay yt-dlp.cookies: Windows CI can block forever in that import, and
+        # pytest-timeout cannot interrupt it. Engine consumers stay post-activation.
+        from yt_dlp.cookies import extract_cookies_from_browser
+
         browser_name, separator, profile = browser_spec.partition(":")
         return extract_cookies_from_browser(
             browser_name,

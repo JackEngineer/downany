@@ -87,6 +87,9 @@ jobs:
       - name: Run pytest (core windows douyin public)
         if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_douyin_public.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows douyin public parse session)
+        if: ${{ always() && matrix.os == 'windows-latest' }}
+        run: pytest tests/core/test_douyin_public_parse_session.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows douyin url)
         if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_douyin_url.py -q --timeout=60 --tb=short

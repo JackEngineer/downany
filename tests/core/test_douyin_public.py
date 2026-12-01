@@ -9,7 +9,6 @@ from src.core.douyin_public import (
 )
 from src.core.download_task import Platform
 from src.core.error_codes import classify_download_error
-from src.core.url_parser import ParseSession, ParseCancelled
 
 URL = 'https://www.douyin.com/video/123456'
 MEDIA = 'https://v6-default.365yg.com/public-media.mp4'
@@ -74,23 +73,3 @@ def test_invalid_or_oversized_response_is_terminal(data):
     with patch('src.core.douyin_public._build_public_opener',return_value=opener):
         with pytest.raises(PublicDouyinUnavailable):resolve_public_douyin(URL)
     assert opener.open.call_count==1
-
-
-def test_explicit_public_parse_does_not_start_ytdlp_or_browser_reader():
-    info,_=parse_public_douyin({'status_code':0,'aweme_details':[item()]},URL)
-    with patch('src.core.url_parser.resolve_public_douyin',return_value=(info,MEDIA)), patch.object(ParseSession,'_run_ytdlp') as legacy:
-        assert ParseSession(URL,public_douyin=True).run().info==info
-        legacy.assert_not_called()
-
-
-def test_inherited_parse_keeps_existing_cookie_source():
-    with patch.object(ParseSession,'_run_ytdlp',return_value='legacy') as legacy, patch('src.core.url_parser.resolve_public_douyin') as public:
-        assert ParseSession(URL,cookies_from_browser='chrome',public_douyin=True).run()=='legacy'
-        public.assert_not_called();legacy.assert_called_once()
-
-
-def test_cancelled_public_parse_never_requests():
-    s=ParseSession(URL,public_douyin=True);s.cancel()
-    with patch('src.core.url_parser.resolve_public_douyin') as public:
-        with pytest.raises(ParseCancelled):s.run()
-        public.assert_not_called()

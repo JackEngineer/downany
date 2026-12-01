@@ -1,9 +1,15 @@
 """error_code 分类测试。"""
 import pytest
-from yt_dlp.cookies import CookieLoadError
-from yt_dlp.utils import DownloadError
 
 from src.core import error_codes as ec
+
+
+class CookieLoadError(Exception):
+    __module__ = "yt_dlp.cookies"
+
+
+class DownloadError(Exception):
+    __module__ = "yt_dlp.utils"
 
 
 @pytest.mark.parametrize(
