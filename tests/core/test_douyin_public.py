@@ -66,8 +66,15 @@ def test_one_request_no_cookie_and_http_denial_no_alternate():
     assert 'aweme_ids=%5B123456%5D' in request.full_url
 
 
-@pytest.mark.parametrize('data',[b'',b'not-json',b'x'*(2*1024*1024+1)])
-def test_invalid_or_oversized_response_is_terminal(data):
+@pytest.mark.parametrize('data_kind', ['empty', 'not-json', 'oversized'])
+def test_invalid_or_oversized_response_is_terminal(data_kind):
+    # Build oversized bodies inside the test. Putting multi-MB bytes in parametrize
+    # makes Windows CI thrash on node ids where pytest-timeout cannot help.
+    data = {
+        'empty': b'',
+        'not-json': b'not-json',
+        'oversized': b'x' * (2 * 1024 * 1024 + 1),
+    }[data_kind]
     response=MagicMock();response.__enter__.return_value=response;response.read.return_value=data
     opener=MagicMock();opener.open.return_value=response
     with patch('src.core.douyin_public._build_public_opener',return_value=opener):

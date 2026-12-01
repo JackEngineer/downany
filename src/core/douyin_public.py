@@ -8,8 +8,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import certifi
-
 from src.core.download_task import Platform, VideoInfo
 from src.core.douyin_url import normalize_douyin_url
 from src.core.error_codes import ACCESS_DENIED, NETWORK, SITE_RESPONSE_UNAVAILABLE, OutputContractError
@@ -116,8 +114,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _build_public_opener(proxy: str | None) -> urllib.request.OpenerDirector:
-    # create_default_context can block in the Windows trust store.
-    # pytest-timeout cannot interrupt that C call, so tests replace this helper.
+    # Tests replace this helper so collection never needs certifi/SSL.
+    # Keep certifi import here: engine/network boundary stays off module import.
+    import certifi
+
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
