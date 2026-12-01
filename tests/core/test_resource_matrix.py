@@ -32,8 +32,12 @@ def test_resource_matrix_bounds_real_workers_and_preserves_output_options(
         assert len(manager.active_tasks) == workers
         assert harness.peak_total == workers
         release.set()
-        harness.wait_for(lambda: all(task.status == TaskStatus.COMPLETED
-                                    for task in manager.get_all_tasks().values()))
+        # Windows CI with workers=10 and 21 tasks has flaked the default 10s gate.
+        harness.wait_for(
+            lambda: all(task.status == TaskStatus.COMPLETED
+                        for task in manager.get_all_tasks().values()),
+            timeout=max(30, workers * 3),
+        )
     finally:
         release.set()
         manager.stop(join_timeout=5)

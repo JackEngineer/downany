@@ -57,9 +57,9 @@ jobs:
           tests/core/test_task_action_properties.py
           tests/core/test_task_actions.py
           -q --timeout=60 --tb=short
-      # Half a hung ~6m after concurrency went green; split output vs manager/public.
+      # Keep later Windows buckets running after an earlier flake so hangs stay named.
       - name: Run pytest (core windows half a output)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: >
           pytest
           tests/core/test_local_thumbnail.py
@@ -71,9 +71,8 @@ jobs:
           tests/core/test_output_contract.py
           tests/core/test_output_paths.py
           -q --timeout=60 --tb=short
-      # Manager bucket hung after output went green in ~2s; split DM-adjacent vs public/url.
       - name: Run pytest (core windows half a dm)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: >
           pytest
           tests/core/test_completed_output_size_persistence.py
@@ -82,24 +81,23 @@ jobs:
           tests/core/test_embedded_douyin_retry.py
           tests/core/test_login_policy.py
           -q --timeout=60 --tb=short
-      # Public still hung ~4m without the probe; name the file.
       - name: Run pytest (core windows dailymotion public)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_dailymotion_public.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows douyin public)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_douyin_public.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows douyin url)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_douyin_url.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows error codes)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_error_codes.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows douyin response probe)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_douyin_response_probe.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows rest half b)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: >
           pytest
           tests/core/test_platform_detector.py
@@ -118,13 +116,13 @@ jobs:
           tests/core/test_ytdlp_runtime.py
           -q --timeout=60 --tb=short
       - name: Run pytest (core windows download_manager)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_download_manager.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows url_parser)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_url_parser.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows media integration)
-        if: matrix.os == 'windows-latest'
+        if: ${{ always() && matrix.os == 'windows-latest' }}
         run: pytest tests/core/test_media_pipeline_integration.py -q --timeout=60 --tb=short
 
   desktop:
