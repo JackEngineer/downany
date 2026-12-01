@@ -37,14 +37,22 @@ raise SystemExit(1 if heavy else 0)
     env["PYTHONPATH"] = str(REPO) + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
     )
-    python = REPO / "venv" / "bin" / "python"
+    unix = REPO / "venv" / "bin" / "python"
+    win = REPO / "venv" / "Scripts" / "python.exe"
+    if unix.exists():
+        python = unix
+    elif win.exists():
+        python = win
+    else:
+        python = Path(sys.executable)
     proc = subprocess.run(
-        [str(python if python.exists() else Path(sys.executable)), "-c", code],
+        [str(python), "-c", code],
         cwd=str(REPO),
         env=env,
         capture_output=True,
         text=True,
         check=False,
+        timeout=60,
     )
     assert proc.returncode == 0, (
         "server import preloaded heavy download engines:\n"
