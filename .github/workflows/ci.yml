@@ -33,15 +33,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
       - name: Run pytest (sidecar first)
-        # Sidecar subprocess tests have hung Windows CI before; isolate them
-        # with visible names before the rest of the suite.
-        run: pytest tests/sidecar -vv --timeout=60 --tb=short
-      - name: Run pytest (data cli)
-        run: pytest tests/data tests/cli -vv --timeout=60 --tb=short
-      - name: Run pytest (core without media integration)
-        run: pytest tests/core --ignore=tests/core/test_media_pipeline_integration.py -vv --timeout=60 --tb=short
-      - name: Run pytest (media integration)
-        run: pytest tests/core/test_media_pipeline_integration.py -vv --timeout=60 --tb=short
+        # Sidecar subprocess tests have hung Windows CI before; keep them isolated.
+        run: pytest tests/sidecar -q --timeout=60 --tb=short
+      - name: Run pytest (core data cli)
+        run: pytest tests/core tests/data tests/cli -q --timeout=60 --tb=short
 
   desktop:
     strategy:
