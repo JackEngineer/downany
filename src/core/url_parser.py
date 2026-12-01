@@ -477,7 +477,10 @@ class ParseSession:
             stdout, stderr = process.communicate(timeout=self.timeout)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.communicate()
+            try:
+                process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
             raise ParseTimeout(f"解析超时（{self.timeout:.0f} 秒）: {self.url}")
 
         if self._cancelled:
