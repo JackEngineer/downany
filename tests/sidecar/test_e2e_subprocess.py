@@ -54,7 +54,7 @@ def test_subprocess_hello_ping_snapshot_shutdown(tmp_path):
     env["DOWNANY_DATA_DIR"] = str(tmp_path / "data")
     env["PYTHONUNBUFFERED"] = "1"
     repo = Path(__file__).resolve().parents[2]
-    stderr_file = tempfile.TemporaryFile("w+")
+    stderr_file = tempfile.TemporaryFile()
 
     proc = subprocess.Popen(
         [_python(repo), "-m", "src.sidecar"],

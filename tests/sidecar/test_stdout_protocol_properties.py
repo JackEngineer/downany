@@ -50,7 +50,8 @@ def _start_sidecar(tmp_path: Path):
     env["DOWNANY_DATA_DIR"] = str(tmp_path / "data")
     env["PYTHONUNBUFFERED"] = "1"
     # File-backed stderr avoids Windows PIPE deadlocks when startup logs are large.
-    stderr_file = tempfile.TemporaryFile("w+")
+    # Keep the file binary so UTF-8 Sidecar banners are not decoded with cp1252.
+    stderr_file = tempfile.TemporaryFile()
     proc = subprocess.Popen(
         [_python(), "-m", "src.sidecar"],
         cwd=str(REPO),
@@ -125,7 +126,7 @@ def test_service_mode_stdout_lines_are_json_objects_only(tmp_path):
             json.loads(line)
 
         stderr_file.seek(0)
-        stderr_text = stderr_file.read()
+        stderr_text = stderr_file.read().decode("utf-8", errors="replace")
         assert "Sidecar 启动" in stderr_text or stderr_text == ""
     finally:
         if proc.poll() is None:
