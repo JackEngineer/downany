@@ -88,10 +88,13 @@ jobs:
           pytest
           tests/core/test_dailymotion_public.py
           tests/core/test_douyin_public.py
-          tests/core/test_douyin_response_probe.py
           tests/core/test_douyin_url.py
           tests/core/test_error_codes.py
           -q --timeout=60 --tb=short
+      # URI snapshot open hung the public bucket; probe runs in its own step.
+      - name: Run pytest (core windows douyin response probe)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_douyin_response_probe.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows rest half b)
         if: matrix.os == 'windows-latest'
         run: >
