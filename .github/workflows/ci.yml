@@ -71,20 +71,26 @@ jobs:
           tests/core/test_output_contract.py
           tests/core/test_output_paths.py
           -q --timeout=60 --tb=short
-      - name: Run pytest (core windows half a manager)
+      # Manager bucket hung after output went green in ~2s; split DM-adjacent vs public/url.
+      - name: Run pytest (core windows half a dm)
         if: matrix.os == 'windows-latest'
         run: >
           pytest
           tests/core/test_completed_output_size_persistence.py
+          tests/core/test_download_manager_output_contract.py
+          tests/core/test_downloader.py
+          tests/core/test_embedded_douyin_retry.py
+          tests/core/test_login_policy.py
+          -q --timeout=60 --tb=short
+      - name: Run pytest (core windows half a public)
+        if: matrix.os == 'windows-latest'
+        run: >
+          pytest
           tests/core/test_dailymotion_public.py
           tests/core/test_douyin_public.py
           tests/core/test_douyin_response_probe.py
           tests/core/test_douyin_url.py
-          tests/core/test_download_manager_output_contract.py
-          tests/core/test_downloader.py
-          tests/core/test_embedded_douyin_retry.py
           tests/core/test_error_codes.py
-          tests/core/test_login_policy.py
           -q --timeout=60 --tb=short
       - name: Run pytest (core windows rest half b)
         if: matrix.os == 'windows-latest'
