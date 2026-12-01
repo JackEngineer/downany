@@ -26,28 +26,53 @@ from src.core.login_policy import effective_login_options, validate_login_mode, 
 from src.core.output_paths import ensure_output_directory_ready
 from src.core.platform_detector import PlatformDetector, normalize_thumbnail_url
 from src.core.dailymotion_public import search_dailymotion_page
-from src.core.search_engine import SearchEngine
 from src.core.task_actions import TaskAction, TaskActionOutcome
 from src.core.twitter_fallback import is_twitter_url, normalize_twitter_url
 from src.core.url_normalizer import normalize_download_url
-from src.core.url_parser import (
-    ParseCancelled,
-    ParseFailed,
-    ParseSession,
-    ParseTimeout,
-    looks_like_playlist_url,
-)
 from src.data.database import HistoryDB
 from src.data.json_config import JsonConfig
 from src.data.telegram_delivery_store import DeliveryStateConflict
 from src.sidecar.telegram_delivery_service import TelegramDeliveryService
 from src.sidecar import ytdlp_updater
-from src.sidecar.diagnostics import export_diagnostics
-from src.sidecar.migration import run_migration
 from src.sidecar.paths import AppPaths
 from src.sidecar.protocol import ErrorCode, EventName, Method
 from src.sidecar.ytdlp_health import check_ytdlp_health
 from src.utils.logger import setup_logger
+
+# SearchEngine / url_parser / diagnostics import yt-dlp. Defer until those methods run
+# so Sidecar module import stays on the hello/ping fast path.
+
+
+class SearchEngine:
+    """Patchable stand-in; loads yt-dlp-backed search on first use."""
+
+    @staticmethod
+    def supports(platform):
+        from src.core.search_engine import SearchEngine as _real
+
+        return _real.supports(platform)
+
+    @staticmethod
+    def search(*args, **kwargs):
+        from src.core.search_engine import SearchEngine as _real
+
+        return _real.search(*args, **kwargs)
+
+
+class ParseSession:
+    """Patchable stand-in; constructs url_parser.ParseSession when not replaced."""
+
+    def __new__(cls, *args, **kwargs):
+        if cls is ParseSession:
+            from src.core.url_parser import ParseSession as _real
+
+            return _real(*args, **kwargs)
+        return super().__new__(cls)
+
+
+export_diagnostics = None
+run_migration = None
+
 
 logger = setup_logger("SidecarHandlers")
 
@@ -306,14 +331,22 @@ def _shutdown(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _run_migration(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
-    result = run_migration(ctx.paths)
+    migrate = run_migration
+    if migrate is None:
+        from src.sidecar.migration import run_migration as migrate
+
+    result = migrate(ctx.paths)
     ctx.last_migration = result
     return result
 
 
 def _export_diagnostics(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    export = export_diagnostics
+    if export is None:
+        from src.sidecar.diagnostics import export_diagnostics as export
+
     try:
-        return export_diagnostics(ctx.paths, ctx.manager)
+        return export(ctx.paths, ctx.manager)
     except Exception as exc:
         raise HandlerError(
             ErrorCode.INTERNAL,
@@ -451,6 +484,8 @@ def _expand_playlist_specs(
     seed_item: Optional[Dict[str, Any]] = None,
 ) -> Optional[List[Dict[str, Any]]]:
     """把播放列表 URL 展成多条入队规格；失败或不足以展开时返回 None。"""
+    from src.core.url_parser import ParseCancelled, ParseFailed, ParseTimeout
+
     seed_options = _build_item_options(base_options, seed_item or {})
     try:
         result = _new_parse_session(
@@ -512,6 +547,8 @@ def _expand_playlist_specs(
 
 
 def _create_tasks(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    from src.core.url_parser import looks_like_playlist_url
+
     urls = payload.get("urls") or []
     if not isinstance(urls, list) or not urls:
         raise HandlerError(ErrorCode.INVALID_PARAMS, "urls 必须是非空数组")
@@ -869,6 +906,8 @@ def _clear_finished(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, A
 
 
 def _parse_urls(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    from src.core.url_parser import ParseCancelled, ParseFailed, ParseTimeout
+
     urls = payload.get("urls") or []
     if not isinstance(urls, list) or not urls:
         raise HandlerError(ErrorCode.INVALID_PARAMS, "urls 必须是非空数组")

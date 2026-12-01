@@ -38,6 +38,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         try:
             # 只导入实际消费者，不创建服务/队列，提前发现新版库接口不兼容。
             importlib.import_module("src.sidecar.server")
+            importlib.import_module("src.core.downloader")
             importlib.import_module("src.core.video_info_extractor")
         except (Exception, SystemExit):
             sys.stderr.write("新版下载工具与当前应用不兼容。\n")

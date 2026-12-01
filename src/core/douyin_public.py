@@ -8,8 +8,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import certifi
-
 from src.core.download_task import Platform, VideoInfo
 from src.core.douyin_url import normalize_douyin_url
 from src.core.error_codes import ACCESS_DENIED, NETWORK, SITE_RESPONSE_UNAVAILABLE, OutputContractError
@@ -115,15 +113,27 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _build_public_opener(proxy: str | None) -> urllib.request.OpenerDirector:
+    # Tests replace this helper so collection never needs certifi/SSL.
+    # Keep certifi import here: engine/network boundary stays off module import.
+    import certifi
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cafile=certifi.where())
+    handlers = [_NoRedirect(), urllib.request.HTTPSHandler(context=context)]
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(*handlers)
+
+
 def resolve_public_douyin(url: str, *, proxy: str | None = None, timeout: float = 15, quality: str = "best") -> tuple[VideoInfo, str]:
     target = public_douyin_id(url)
     if not target:
         raise PublicDouyinUnavailable("抖音链接缺少有效原作品 ID")
     endpoint = f"https://www.iesdouyin.com/web/api/v2/aweme/slidesinfo/?aweme_ids=%5B{target}%5D"
-    handlers = [_NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=certifi.where()))]
-    if proxy:
-        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-    opener = urllib.request.build_opener(*handlers)
+    opener = _build_public_opener(proxy)
     request = urllib.request.Request(endpoint, headers={"Accept": "application/json"})
     try:
         with opener.open(request, timeout=min(max(timeout, .1), 15)) as response:

@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -9,11 +10,22 @@ import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 
 import pytest
 from yt_dlp.version import __version__
 
 from src.core.url_parser import ParseSession
+
+
+class _LocalThreadingHTTPServer(ThreadingHTTPServer):
+    """Avoid reverse-DNS getfqdn hangs on CI runners when binding 127.0.0.1."""
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host if isinstance(host, str) else socket.inet_ntoa(host)
+        self.server_port = port
 
 
 def _run_engine(tmp_path, *arguments):
@@ -101,7 +113,7 @@ def test_real_parse_worker_returns_metadata_without_starting_a_queue(tmp_path, m
     # 只验证直接媒体元数据与进程输出，不作为媒体可播放性证据。
     (tmp_path / "movie.mp4").write_bytes(b"controlled metadata fixture")
     handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = _LocalThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     data = tmp_path / "isolated-data"
