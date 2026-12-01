@@ -37,7 +37,7 @@ jobs:
         # with a tighter timeout and visible names before the rest of the suite.
         run: pytest tests/sidecar -vv --timeout=30 --tb=short
       - name: Run pytest (core data cli)
-        run: pytest tests/core tests/data tests/cli -q --timeout=60
+        run: pytest tests/core tests/data tests/cli -vv --timeout=30 --tb=short
 
   desktop:
     strategy:
