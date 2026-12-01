@@ -58,7 +58,7 @@ def test_invalid_work_url(url):
 
 def test_one_request_no_cookie_and_http_denial_no_alternate():
     opener=MagicMock();opener.open.side_effect=urllib.error.HTTPError(URL,403,'denied',{},None)
-    with patch('src.core.douyin_public.urllib.request.build_opener',return_value=opener):
+    with patch('src.core.douyin_public._build_public_opener',return_value=opener):
         with pytest.raises(PublicDouyinDenied) as e:resolve_public_douyin(URL)
     assert classify_download_error(e.value)=='access_denied'
     assert opener.open.call_count==1
@@ -71,7 +71,7 @@ def test_one_request_no_cookie_and_http_denial_no_alternate():
 def test_invalid_or_oversized_response_is_terminal(data):
     response=MagicMock();response.__enter__.return_value=response;response.read.return_value=data
     opener=MagicMock();opener.open.return_value=response
-    with patch('src.core.douyin_public.urllib.request.build_opener',return_value=opener):
+    with patch('src.core.douyin_public._build_public_opener',return_value=opener):
         with pytest.raises(PublicDouyinUnavailable):resolve_public_douyin(URL)
     assert opener.open.call_count==1
 
