@@ -82,16 +82,19 @@ jobs:
           tests/core/test_embedded_douyin_retry.py
           tests/core/test_login_policy.py
           -q --timeout=60 --tb=short
-      - name: Run pytest (core windows half a public)
+      # Public still hung ~4m without the probe; name the file.
+      - name: Run pytest (core windows dailymotion public)
         if: matrix.os == 'windows-latest'
-        run: >
-          pytest
-          tests/core/test_dailymotion_public.py
-          tests/core/test_douyin_public.py
-          tests/core/test_douyin_url.py
-          tests/core/test_error_codes.py
-          -q --timeout=60 --tb=short
-      # URI snapshot open hung the public bucket; probe runs in its own step.
+        run: pytest tests/core/test_dailymotion_public.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows douyin public)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_douyin_public.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows douyin url)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_douyin_url.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows error codes)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_error_codes.py -q --timeout=60 --tb=short
       - name: Run pytest (core windows douyin response probe)
         if: matrix.os == 'windows-latest'
         run: pytest tests/core/test_douyin_response_probe.py -q --timeout=60 --tb=short
