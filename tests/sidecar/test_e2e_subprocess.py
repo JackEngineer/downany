@@ -4,6 +4,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,15 +28,6 @@ def _python(repo: Path) -> str:
     return str(Path(sys.executable))
 
 
-def _drain_stderr(proc: subprocess.Popen[str]) -> None:
-    def _reader() -> None:
-        if proc.stderr is None:
-            return
-        proc.stderr.read()
-
-    threading.Thread(target=_reader, daemon=True).start()
-
-
 def _readline_timeout(stream, timeout_s: float = READ_TIMEOUT_S) -> str:
     result: queue.Queue[str] = queue.Queue(maxsize=1)
 
@@ -53,7 +45,6 @@ def _read_json_line(proc: subprocess.Popen) -> dict:
     assert proc.stdout is not None
     line = _readline_timeout(proc.stdout)
     assert line, "stdout 意外结束"
-    # 确保是单行 JSON
     assert "\n" not in line.strip() or line.endswith("\n")
     return json.loads(line)
 
@@ -63,6 +54,7 @@ def test_subprocess_hello_ping_snapshot_shutdown(tmp_path):
     env["DOWNANY_DATA_DIR"] = str(tmp_path / "data")
     env["PYTHONUNBUFFERED"] = "1"
     repo = Path(__file__).resolve().parents[2]
+    stderr_file = tempfile.TemporaryFile("w+")
 
     proc = subprocess.Popen(
         [_python(repo), "-m", "src.sidecar"],
@@ -70,13 +62,12 @@ def test_subprocess_hello_ping_snapshot_shutdown(tmp_path):
         env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=stderr_file,
         text=True,
         encoding="utf-8",
         bufsize=1,
     )
     assert proc.stdin is not None
-    _drain_stderr(proc)
 
     try:
         hello = _read_json_line(proc)
@@ -122,7 +113,6 @@ def test_subprocess_hello_ping_snapshot_shutdown(tmp_path):
             "settings.update",
             {"concurrent_downloads": 2, "theme_mode": "light"},
         )
-        # settings.update 可能先发 event 再发 response——按协议 response 与 event 交错
         while updated.get("type") == "event":
             updated = _read_json_line(proc)
         assert updated["payload"]["concurrent_downloads"] == 2
@@ -141,10 +131,10 @@ def test_subprocess_hello_ping_snapshot_shutdown(tmp_path):
         code = proc.wait(timeout=10)
         assert code == 0
 
-        # 确认 stdout 已无残留非空行
-        leftover = proc.stdout.read()
+        leftover = proc.stdout.read() if proc.stdout is not None else ""
         assert leftover.strip() == ""
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+        stderr_file.close()

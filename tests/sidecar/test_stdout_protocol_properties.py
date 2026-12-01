@@ -7,6 +7,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,50 +32,42 @@ def _ts() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _drain_stderr(proc: subprocess.Popen[str]) -> list[str]:
-    chunks: list[str] = []
-
-    def _reader() -> None:
-        if proc.stderr is None:
-            return
-        chunks.append(proc.stderr.read())
-
-    thread = threading.Thread(target=_reader, daemon=True)
-    thread.start()
-    return chunks
-
-
 def _readline_timeout(stream, timeout_s: float = READ_TIMEOUT_S) -> str:
     result: queue.Queue[str] = queue.Queue(maxsize=1)
 
     def _reader() -> None:
         result.put(stream.readline())
 
-    thread = threading.Thread(target=_reader, daemon=True)
-    thread.start()
+    threading.Thread(target=_reader, daemon=True).start()
     try:
         return result.get(timeout=timeout_s)
     except queue.Empty as exc:
         raise TimeoutError(f"stdout readline exceeded {timeout_s}s") from exc
 
 
-def test_service_mode_stdout_lines_are_json_objects_only(tmp_path):
+def _start_sidecar(tmp_path: Path):
     env = os.environ.copy()
     env["DOWNANY_DATA_DIR"] = str(tmp_path / "data")
     env["PYTHONUNBUFFERED"] = "1"
+    # File-backed stderr avoids Windows PIPE deadlocks when startup logs are large.
+    stderr_file = tempfile.TemporaryFile("w+")
     proc = subprocess.Popen(
         [_python(), "-m", "src.sidecar"],
         cwd=str(REPO),
         env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=stderr_file,
         text=True,
         encoding="utf-8",
         bufsize=1,
     )
+    return proc, stderr_file
+
+
+def test_service_mode_stdout_lines_are_json_objects_only(tmp_path):
+    proc, stderr_file = _start_sidecar(tmp_path)
     assert proc.stdin is not None and proc.stdout is not None
-    stderr_chunks = _drain_stderr(proc)
     try:
         hello_line = _readline_timeout(proc.stdout)
         hello = json.loads(hello_line)
@@ -131,36 +124,22 @@ def test_service_mode_stdout_lines_are_json_objects_only(tmp_path):
                 continue
             json.loads(line)
 
-        stderr_text = "".join(stderr_chunks)
-        # Startup banner is allowed on stderr, not stdout.
+        stderr_file.seek(0)
+        stderr_text = stderr_file.read()
         assert "Sidecar 启动" in stderr_text or stderr_text == ""
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+        stderr_file.close()
 
 
 def test_non_hello_first_line_exits_before_serving(tmp_path):
-    env = os.environ.copy()
-    env["DOWNANY_DATA_DIR"] = str(tmp_path / "data")
-    env["PYTHONUNBUFFERED"] = "1"
-    proc = subprocess.Popen(
-        [_python(), "-m", "src.sidecar"],
-        cwd=str(REPO),
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        bufsize=1,
-    )
+    proc, stderr_file = _start_sidecar(tmp_path)
     assert proc.stdin is not None and proc.stdout is not None
-    _drain_stderr(proc)
     try:
         hello_line = _readline_timeout(proc.stdout)
         json.loads(hello_line)
-        # Business request as the peer's first line (illegal).
         proc.stdin.write(
             json.dumps(
                 {
@@ -181,3 +160,4 @@ def test_non_hello_first_line_exits_before_serving(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+        stderr_file.close()

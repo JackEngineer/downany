@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import os
 import subprocess
 import sys
@@ -45,16 +44,29 @@ raise SystemExit(1 if heavy else 0)
         python = win
     else:
         python = Path(sys.executable)
-    proc = subprocess.run(
+
+    proc = subprocess.Popen(
         [str(python), "-c", code],
         cwd=str(REPO),
         env=env,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        check=False,
-        timeout=60,
     )
+    try:
+        stdout, stderr = proc.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", ""
+        raise AssertionError(
+            "server import timed out:\n"
+            f"stdout={stdout!r}\nstderr={stderr!r}"
+        ) from None
+
     assert proc.returncode == 0, (
         "server import preloaded heavy download engines:\n"
-        f"stdout={proc.stdout!r}\nstderr={proc.stderr!r}"
+        f"stdout={stdout!r}\nstderr={stderr!r}"
     )
