@@ -36,7 +36,28 @@ jobs:
         # Sidecar subprocess tests have hung Windows CI before; keep them isolated.
         run: pytest tests/sidecar -q --timeout=60 --tb=short
       - name: Run pytest (core data cli)
+        if: matrix.os != 'windows-latest'
         run: pytest tests/core tests/data tests/cli -q --timeout=60 --tb=short
+      - name: Run pytest (data cli windows)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/data tests/cli -q --timeout=60 --tb=short
+      - name: Run pytest (core windows minus suspects)
+        if: matrix.os == 'windows-latest'
+        run: >
+          pytest tests/core
+          --ignore=tests/core/test_download_manager.py
+          --ignore=tests/core/test_url_parser.py
+          --ignore=tests/core/test_media_pipeline_integration.py
+          -q --timeout=60 --tb=short
+      - name: Run pytest (core windows download_manager)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_download_manager.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows url_parser)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_url_parser.py -q --timeout=60 --tb=short
+      - name: Run pytest (core windows media integration)
+        if: matrix.os == 'windows-latest'
+        run: pytest tests/core/test_media_pipeline_integration.py -q --timeout=60 --tb=short
 
   desktop:
     strategy:
