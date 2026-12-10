@@ -283,6 +283,7 @@ async function verifyFreshCandidateInstall({ options, playwright, root, ownershi
     const fixturePath = path.join(firstRoot, "first-download-fixture.mp4");
     await generateMedia(session.executable, fixturePath);
     session.faultServer = await createMediaFaultServer(fixturePath, { chunkBytes: 8_192, intervalMs: 25 });
+    console.log(JSON.stringify({ phase: "fresh-candidate-launch", version: session.expectedVersion }));
     await launchGateApp(session);
     const configPath = path.join(dataDir, "config.json");
     assert.ok(fs.statSync(configPath).isFile(), "First launch did not create configuration");
@@ -291,8 +292,7 @@ async function verifyFreshCandidateInstall({ options, playwright, root, ownershi
     const taskId = await addFromInput(session, `${session.faultServer.baseUrl}/first-download.mp4`);
     await session.page.locator(`#task-${taskId}`).waitFor({ state: "visible", timeout: 15_000 });
     const completed = await verifyCompletedMedia(session, taskId, "first-download-completed");
-    await session.page.locator(`#task-${taskId}`).getByRole("button", { name: "打开", exact: true })
-      .waitFor({ state: "visible", timeout: 15_000 });
+    await (await session.releaseUi.taskControl(taskId, "打开")).waitFor({ state: "visible", timeout: 15_000 });
     assertInside(firstRoot, completed.path, "Downloaded file");
     assert.deepEqual(session.pageErrors, [], "Renderer emitted page errors during first download");
     firstInstallEvidence = {
@@ -382,7 +382,7 @@ export async function run(options, { collectPreflight = collectWindowsNsisPrefli
     const completed = await verifyCompletedMedia(session, completedId, "source-completed");
     const pausedId = await addFromInput(session, `${session.faultServer.baseUrl}/paused.mp4`);
     await taskState(session, pausedId, "downloading", { progress: true, timeoutMs: 60_000 });
-    await session.page.locator(`#task-${pausedId}`).getByRole("button", { name: "暂停", exact: true }).click();
+    await (await session.releaseUi.taskControl(pausedId, "暂停")).click();
     const paused = await taskState(session, pausedId, "paused", { timeoutMs: 30_000 });
     assert.ok(paused.downloaded_bytes > 0, "Source package did not persist a resumable partial download");
     await closeGateApp(session);
@@ -392,6 +392,7 @@ export async function run(options, { collectPreflight = collectWindowsNsisPrefli
     const candidateFiles = candidateFileMatches(installRoot, path.dirname(options.candidateExecutable));
     session.expectedVersion = options.candidateVersion;
     session.environment.DOWNANY_BRIDGE_PORT = "0";
+    console.log(JSON.stringify({ phase: "upgraded-candidate-launch", version: session.expectedVersion }));
     await launchGateApp(session);
     const upgraded = await snapshot(session);
     const upgradedSettings = upgraded.settings;
@@ -403,7 +404,7 @@ export async function run(options, { collectPreflight = collectWindowsNsisPrefli
     assert.equal(upgraded.tasks.find((item) => item.id === pausedId)?.status, "paused", "Paused task was not retained");
     assert.equal(sha256File(completed.path), sourceCompletedHash, "Upgrade changed an existing completed file");
     const requestsBeforeResume = session.faultServer.requests.length;
-    await session.page.locator(`#task-${pausedId}`).getByRole("button", { name: "继续", exact: true }).click();
+    await (await session.releaseUi.taskControl(pausedId, "继续")).click();
     const resumed = await verifyCompletedMedia(session, pausedId, "candidate-resumed");
     const rangeRequest = session.faultServer.requests.slice(requestsBeforeResume).find((item) =>
       item.pathname === "/paused.mp4" && item.status === 206 && item.rangeStart > 0);
