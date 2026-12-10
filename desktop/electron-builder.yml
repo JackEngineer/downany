@@ -60,6 +60,19 @@ mac:
 dmg:
   artifactName: Downany-${version}-mac.${ext}
   title: Downany · 百纳 ${version}
+  background: build/dmg-background.png
+  iconSize: 96
+  window:
+    width: 640
+    height: 384
+  contents:
+    - x: 174
+      y: 243
+      type: file
+    - x: 466
+      y: 243
+      type: link
+      path: /Applications
 win:
   icon: build/icon.ico
   # 当前发布包不做代码签名；关闭 winCodeSign 的可执行文件编辑步骤，
