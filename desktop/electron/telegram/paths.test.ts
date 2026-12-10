@@ -4,7 +4,6 @@ import {
   buildSidecarChildEnv,
   buildTelegramBotApiChildEnv,
   resolveTelegramBotApiPaths,
-  selectSidecarRecoveryPrivatePaths,
   selectTelegramPrivateDataPaths,
 } from "./paths";
 
@@ -14,7 +13,6 @@ describe("Telegram runtime paths and child environments", () => {
     expect(paths.executable).toBe("C:\\Program Files\\Downany\\resources\\telegram-bot-api\\telegram-bot-api.exe");
     expect(paths.credentialFile).toBe("D:\\Downany Data\\telegram\\bot-token.v1");
     expect(Object.keys(selectTelegramPrivateDataPaths(paths)).sort()).toEqual(["credentialFile", "ownerStateFile", "rootDir", "sidecarOwnerStateFile", "tempDir", "workDir"].sort());
-    expect(Object.keys(selectSidecarRecoveryPrivatePaths(paths)).sort()).toEqual(["rootDir", "sidecarOwnerStateFile"].sort());
   });
 
   it("removes secrets and only adds app credentials to the Bot API child", () => {

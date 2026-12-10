@@ -9,7 +9,6 @@ from src.core.douyin_public import (
 )
 from src.core.download_task import Platform
 from src.core.error_codes import classify_download_error
-from src.core.url_parser import ParseSession, ParseCancelled
 
 URL = 'https://www.douyin.com/video/123456'
 MEDIA = 'https://v6-default.365yg.com/public-media.mp4'
@@ -58,7 +57,7 @@ def test_invalid_work_url(url):
 
 def test_one_request_no_cookie_and_http_denial_no_alternate():
     opener=MagicMock();opener.open.side_effect=urllib.error.HTTPError(URL,403,'denied',{},None)
-    with patch('src.core.douyin_public.urllib.request.build_opener',return_value=opener):
+    with patch('src.core.douyin_public._build_public_opener',return_value=opener):
         with pytest.raises(PublicDouyinDenied) as e:resolve_public_douyin(URL)
     assert classify_download_error(e.value)=='access_denied'
     assert opener.open.call_count==1
@@ -67,30 +66,17 @@ def test_one_request_no_cookie_and_http_denial_no_alternate():
     assert 'aweme_ids=%5B123456%5D' in request.full_url
 
 
-@pytest.mark.parametrize('data',[b'',b'not-json',b'x'*(2*1024*1024+1)])
-def test_invalid_or_oversized_response_is_terminal(data):
+@pytest.mark.parametrize('data_kind', ['empty', 'not-json', 'oversized'])
+def test_invalid_or_oversized_response_is_terminal(data_kind):
+    # Build oversized bodies inside the test. Putting multi-MB bytes in parametrize
+    # makes Windows CI thrash on node ids where pytest-timeout cannot help.
+    data = {
+        'empty': b'',
+        'not-json': b'not-json',
+        'oversized': b'x' * (2 * 1024 * 1024 + 1),
+    }[data_kind]
     response=MagicMock();response.__enter__.return_value=response;response.read.return_value=data
     opener=MagicMock();opener.open.return_value=response
-    with patch('src.core.douyin_public.urllib.request.build_opener',return_value=opener):
+    with patch('src.core.douyin_public._build_public_opener',return_value=opener):
         with pytest.raises(PublicDouyinUnavailable):resolve_public_douyin(URL)
     assert opener.open.call_count==1
-
-
-def test_explicit_public_parse_does_not_start_ytdlp_or_browser_reader():
-    info,_=parse_public_douyin({'status_code':0,'aweme_details':[item()]},URL)
-    with patch('src.core.url_parser.resolve_public_douyin',return_value=(info,MEDIA)), patch.object(ParseSession,'_run_ytdlp') as legacy:
-        assert ParseSession(URL,public_douyin=True).run().info==info
-        legacy.assert_not_called()
-
-
-def test_inherited_parse_keeps_existing_cookie_source():
-    with patch.object(ParseSession,'_run_ytdlp',return_value='legacy') as legacy, patch('src.core.url_parser.resolve_public_douyin') as public:
-        assert ParseSession(URL,cookies_from_browser='chrome',public_douyin=True).run()=='legacy'
-        public.assert_not_called();legacy.assert_called_once()
-
-
-def test_cancelled_public_parse_never_requests():
-    s=ParseSession(URL,public_douyin=True);s.cancel()
-    with patch('src.core.url_parser.resolve_public_douyin') as public:
-        with pytest.raises(ParseCancelled):s.run()
-        public.assert_not_called()

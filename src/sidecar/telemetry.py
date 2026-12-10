@@ -37,8 +37,3 @@ def maybe_report_failure(config: Any, error_code: str, platform: str) -> None:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as exc:
         logger.warning("写入 telemetry 失败: %s", exc)
-
-
-def report_failure(config: Any, error_code: str, platform: str) -> None:
-    """显式上报（仍受 telemetry_enabled 约束）。"""
-    maybe_report_failure(config, error_code, platform)
