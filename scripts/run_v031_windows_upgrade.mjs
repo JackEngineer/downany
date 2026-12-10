@@ -256,6 +256,18 @@ function assertInside(root, target, label) {
   assert.ok(relative && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative), `${label} escaped isolated root`);
 }
 
+export async function verifyFreshConfiguration(session, readSnapshot = snapshot) {
+  // The workbench can render before the sidecar creates its config. A real
+  // snapshot waits on sidecar startup without writing or updating settings.
+  const firstSnapshot = await readSnapshot(session);
+  const configPath = path.join(session.dataDir, "config.json");
+  assert.ok(fs.statSync(configPath).isFile(), "First launch did not create configuration");
+  const diskSettings = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  assert.equal(path.resolve(firstSnapshot.settings.download_dir), path.resolve(session.outputDir), "Fresh install chose an unexpected output directory");
+  assert.equal(path.resolve(diskSettings.download_dir), path.resolve(session.outputDir), "Fresh install did not persist the default output directory");
+  assert.deepEqual(firstSnapshot.tasks, [], "Fresh install restored unrelated tasks");
+}
+
 async function verifyFreshCandidateInstall({ options, playwright, root, ownership, collectPreflight }) {
   const firstRoot = path.join(root, "first-install");
   const dataDir = path.join(firstRoot, "downany-data");
@@ -285,10 +297,7 @@ async function verifyFreshCandidateInstall({ options, playwright, root, ownershi
     session.faultServer = await createMediaFaultServer(fixturePath, { chunkBytes: 8_192, intervalMs: 25 });
     console.log(JSON.stringify({ phase: "fresh-candidate-launch", version: session.expectedVersion }));
     await launchGateApp(session);
-    const configPath = path.join(dataDir, "config.json");
-    assert.ok(fs.statSync(configPath).isFile(), "First launch did not create configuration");
-    const firstSnapshot = await snapshot(session);
-    assert.equal(path.resolve(firstSnapshot.settings.download_dir), path.resolve(session.outputDir), "Fresh install chose an unexpected output directory");
+    await verifyFreshConfiguration(session);
     const taskId = await addFromInput(session, `${session.faultServer.baseUrl}/first-download.mp4`);
     await session.page.locator(`#task-${taskId}`).waitFor({ state: "visible", timeout: 15_000 });
     const completed = await verifyCompletedMedia(session, taskId, "first-download-completed");
