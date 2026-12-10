@@ -77,6 +77,7 @@ jobs:
           ../scripts/windows_media_lock.test.mjs
           ../scripts/windows_nsis_preflight.test.mjs
           ../scripts/run_v031_windows_upgrade.test.mjs
+          ../scripts/release_gate_desktop_ui.test.mjs
           ../scripts/v031_candidate_artifacts.test.mjs
           ../scripts/v031_manual_acceptance.test.mjs
 
@@ -121,7 +122,7 @@ jobs:
         include:
           - os: windows-latest
             target: win32-x64
-          - os: macos-14
+          - os: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
