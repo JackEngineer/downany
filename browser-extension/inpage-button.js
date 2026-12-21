@@ -79,10 +79,10 @@
           align-items: center;
           gap: 6px;
           padding: 6px 10px;
-          border: 0;
-          border-radius: 999px;
-          background: rgba(15, 23, 42, 0.88);
-          color: #f8fafc;
+          border: 1px solid rgba(255, 255, 255, .17);
+          border-radius: 8px;
+          background: #2c2c2e;
+          color: #f5f5f7;
           font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
           cursor: pointer;
           box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
@@ -98,16 +98,18 @@
           transform: translateY(0);
         }
         button:hover:not(:disabled) {
-          background: rgba(37, 99, 235, 0.95);
+          background: #3b302d;
         }
+        button:focus-visible { outline: 2px solid #8bc9ff; outline-offset: 2px; }
+        @media (prefers-reduced-motion: reduce) { button { transition: none; } .spin { animation: none !important; } }
         button:disabled {
           cursor: default;
         }
         button.ok {
-          background: rgba(22, 163, 74, 0.95);
+          background: #27563d;
         }
         button.err {
-          background: rgba(220, 38, 38, 0.95);
+          background: #793a33;
         }
         .icon {
           width: 14px;
