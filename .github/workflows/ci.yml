@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, master]
@@ -80,6 +83,7 @@ jobs:
           ../scripts/windows_media_lock.test.mjs
           ../scripts/windows_nsis_preflight.test.mjs
           ../scripts/run_v031_windows_upgrade.test.mjs
+          ../scripts/release_gate_desktop_ui.test.mjs
           ../scripts/v031_candidate_artifacts.test.mjs
           ../scripts/v031_manual_acceptance.test.mjs
 
@@ -92,11 +96,7 @@ jobs:
           node-version: "20"
       - name: Extension tests
         working-directory: browser-extension
-        run: |
-          node shared.test.js
-          node sniff-core.test.js
-          node bridge-timeout.test.js
-          node install-ui.test.js
+        run: node --test *.test.js
       - name: Package verified extension
         id: extension_package
         shell: bash
@@ -112,6 +112,28 @@ jobs:
           if-no-files-found: error
           path: ${{ steps.extension_package.outputs.artifact }}
 
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck and build
+        run: npm run build
+      - name: Unit tests
+        run: npm test
+      - name: Sites worker tests
+        run: npm run test:sites
+
   # Native resources are expensive and require platform-specific toolchains.
   # A release tag always produces a usable cloud-only package; native mode is
   # opt-in on workflow_dispatch because it requires Telegram application
@@ -124,7 +146,7 @@ jobs:
         include:
           - os: windows-latest
             target: win32-x64
-          - os: macos-14
+          - os: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
