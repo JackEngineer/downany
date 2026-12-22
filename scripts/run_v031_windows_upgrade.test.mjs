@@ -14,6 +14,7 @@ import {
   createOwnedUpgradeRoot,
   removeOwnedUpgradeRoot,
   uninstallNsis,
+  verifyFreshConfiguration,
 } from "./run_v031_windows_upgrade.mjs";
 
 const absolute = (name) => path.resolve(".build", "windows-upgrade-test", name);
@@ -68,6 +69,25 @@ test("fresh Windows installation uses an isolated home and dynamic bridge", () =
   assert.equal(environment.DOWNANY_BRIDGE_PORT, "0");
   assert.equal(environment.HOME, homeDir);
   assert.equal(environment.USERPROFILE, homeDir);
+});
+
+test("fresh configuration waits for the real snapshot boundary and requires persisted defaults", async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "downany-fresh-config-test-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true }));
+  const outputDir = path.join(dataDir, "home", "Downloads", "Downany");
+  const configPath = path.join(dataDir, "config.json");
+  const session = { dataDir, outputDir };
+  const freshSnapshot = { settings: { download_dir: outputDir }, tasks: [] };
+  await assert.rejects(verifyFreshConfiguration(session, async () => freshSnapshot), { code: "ENOENT" });
+  await verifyFreshConfiguration(session, async () => {
+    assert.equal(fs.existsSync(configPath), false);
+    fs.writeFileSync(configPath, JSON.stringify(freshSnapshot.settings));
+    return freshSnapshot;
+  });
+  fs.writeFileSync(configPath, JSON.stringify({ download_dir: path.join(dataDir, "wrong") }));
+  await assert.rejects(verifyFreshConfiguration(session, async () => freshSnapshot), /persist the default output/);
+  fs.writeFileSync(configPath, JSON.stringify(freshSnapshot.settings));
+  await assert.rejects(verifyFreshConfiguration(session, async () => ({ ...freshSnapshot, tasks: [{ id: "prior" }] })), /unrelated tasks/);
 });
 
 test("Windows upgrade gate validates an explicit next-release candidate", () => {

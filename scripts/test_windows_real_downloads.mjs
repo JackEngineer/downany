@@ -1,5 +1,6 @@
 /** Opt-in installed Windows E2E gate. Never uses the daily app/browser profile. */
 import assert from "node:assert/strict";
+import { releaseDesktopUi } from "./release_gate_desktop_ui.mjs";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -80,14 +81,15 @@ export async function launchGateApp(session) {
   session.page = await session.app.firstWindow({ timeout: 30_000 });
   session.page.on("pageerror", (error) => session.pageErrors.push(error.message));
   await session.page.waitForFunction(() => !!window.api, undefined, { timeout: 30_000 });
-  await session.page.getByRole("textbox", { name: "添加下载链接", exact: true }).waitFor({ state: "visible" });
-  await session.page.waitForFunction(() => !document.querySelector('input[aria-label="添加下载链接"]')?.disabled);
   const identity = await session.app.evaluate(({ app, BrowserWindow }) => ({
     version: app.getVersion(), userData: app.getPath("userData"),
     bounds: BrowserWindow.getAllWindows()[0].getBounds(),
   }));
   assert.equal(identity.version, session.expectedVersion);
   assert.equal(fs.realpathSync(identity.userData), fs.realpathSync(session.profileDir));
+  const ui = releaseDesktopUi(session.page, identity.version);
+  await ui.waitForReady();
+  session.releaseUi = ui;
   session.launches.push({ ...identity, pid: session.app.process().pid });
   return session.page;
 }
@@ -128,9 +130,7 @@ export async function snapshot(session) {
 
 export async function addFromInput(session, url) {
   const before = new Set((await snapshot(session)).tasks.map((task) => task.id));
-  const input = session.page.getByRole("textbox", { name: "添加下载链接", exact: true });
-  await input.fill(url);
-  await input.press("Enter");
+  await session.releaseUi.submitUrl(url);
   const task = await waitForTask(async () => (await snapshot(session)).tasks.find((item) => !before.has(item.id)),
     (item) => !!item, { timeoutMs: 30_000 });
   return task.id;
@@ -158,8 +158,7 @@ export async function verifyCompletedMedia(session, taskId, label) {
   assert.ok(match, "Full audio/video decode did not produce a checksum");
   // External enqueue intentionally selects the active queue. Finished tasks
   // leave that view, so use the real filter control before checking the row.
-  await session.page.getByRole("button", { name: /^全部 \d+$/ }).click();
-  await session.page.locator(`#task-${taskId}`).getByText("已完成", { exact: true }).waitFor({ timeout: 15_000 });
+  await session.releaseUi.showCompletedRow(taskId);
   await session.page.screenshot({ path: path.join(session.root, `${label}.png`) });
   const evidence = { label, ...file, ...media, decodedSHA256: match[1].toLowerCase(), visibleCompleted: true };
   session.cases.push(evidence);
@@ -288,7 +287,7 @@ export async function verifyFaultRecovery(session, source) {
   await session.page.locator(`#task-${retryId}`).getByText("下载失败", { exact: true }).waitFor();
   await session.page.screenshot({ path: path.join(session.root, "retry-before.png") });
   server.setMode(retryPath, "healthy");
-  await session.page.locator(`#task-${retryId}`).getByRole("button", { name: "重试", exact: true }).click();
+  await (await session.releaseUi.taskControl(retryId, "重试")).click();
   const retried = await verifyCompletedMedia(session, retryId, "failed-task-retry");
   const completedRetry = (await snapshot(session)).tasks.find((item) => item.id === retryId);
   assert.deepEqual({
@@ -308,7 +307,7 @@ export async function verifyFaultRecovery(session, source) {
   const pausePath = "/pause-restart-resume.mp4";
   const pauseId = await addFromInput(session, server.baseUrl + pausePath);
   const active = await taskState(session, pauseId, "downloading", { progress: true, timeoutMs: 60_000 });
-  await session.page.locator(`#task-${pauseId}`).getByRole("button", { name: "暂停", exact: true }).click();
+  await (await session.releaseUi.taskControl(pauseId, "暂停")).click();
   const paused = await taskState(session, pauseId, "paused", { timeoutMs: 30_000 });
   await session.page.screenshot({ path: path.join(session.root, "paused-before-restart.png") });
   await closeGateApp(session);
@@ -318,7 +317,7 @@ export async function verifyFaultRecovery(session, source) {
   await session.page.locator(`#task-${pauseId}`).getByText("已暂停", { exact: true }).waitFor();
   await session.page.screenshot({ path: path.join(session.root, "paused-after-restart.png") });
   const beforeResume = server.requests.length;
-  await session.page.locator(`#task-${pauseId}`).getByRole("button", { name: "继续", exact: true }).click();
+  await (await session.releaseUi.taskControl(pauseId, "继续")).click();
   const resumed = await verifyCompletedMedia(session, pauseId, "pause-restart-resume");
   const rangeResume = server.requests.slice(beforeResume).find((item) =>
     item.pathname === pausePath && item.status === 206 && item.rangeStart > 0);

@@ -67,7 +67,7 @@ def test_one_request_no_cookie_and_http_denial_no_alternate():
     assert 'aweme_ids=%5B123456%5D' in request.full_url
 
 
-@pytest.mark.parametrize('data',[b'',b'not-json',b'x'*(2*1024*1024+1)])
+@pytest.mark.parametrize('data',[b'',b'not-json',b'x'*(2*1024*1024+1)],ids=('empty','not-json','oversized'))
 def test_invalid_or_oversized_response_is_terminal(data):
     response=MagicMock();response.__enter__.return_value=response;response.read.return_value=data
     opener=MagicMock();opener.open.return_value=response
