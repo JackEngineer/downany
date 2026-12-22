@@ -21,8 +21,6 @@ export type TelegramPrivateDataPaths = Pick<
   "rootDir" | "workDir" | "tempDir" | "credentialFile" | "ownerStateFile" | "sidecarOwnerStateFile"
 >;
 
-export type SidecarRecoveryPrivatePaths = Pick<TelegramRuntimePaths, "rootDir" | "sidecarOwnerStateFile">;
-
 function pathForPlatform(platform: "darwin" | "win32"): typeof path.posix {
   return platform === "win32" ? path.win32 : path.posix;
 }
@@ -36,10 +34,6 @@ export function selectTelegramPrivateDataPaths(paths: TelegramRuntimePaths): Tel
     ownerStateFile: paths.ownerStateFile,
     sidecarOwnerStateFile: paths.sidecarOwnerStateFile,
   };
-}
-
-export function selectSidecarRecoveryPrivatePaths(paths: TelegramRuntimePaths): SidecarRecoveryPrivatePaths {
-  return { rootDir: paths.rootDir, sidecarOwnerStateFile: paths.sidecarOwnerStateFile };
 }
 
 function executableName(platform: "darwin" | "win32"): string {
@@ -144,14 +138,6 @@ export async function ensurePrivateTelegramPaths(paths: TelegramPrivateDataPaths
   await inspectPrivateComponent(paths.sidecarOwnerStateFile, "file", deps);
 }
 
-export async function ensurePrivateSidecarRecoveryPaths(paths: SidecarRecoveryPrivatePaths, deps: TelegramPathSecurityDeps): Promise<void> {
-  const pathModule = pathForPlatform(deps.platform);
-  const root = pathModule.resolve(paths.rootDir);
-  if (!canonicalInside(paths.sidecarOwnerStateFile, root, deps.platform)) throw new Error("Sidecar 恢复路径越界");
-  await inspectPrivateComponent(root, "directory", deps);
-  await inspectPrivateComponent(paths.sidecarOwnerStateFile, "file", deps);
-}
-
 async function ensureResourceFile(filePath: string, root: string, deps: TelegramPathSecurityDeps): Promise<void> {
   const pathModule = pathForPlatform(deps.platform);
   if (!pathModule.isAbsolute(filePath) || !canonicalInside(filePath, root, deps.platform)) throw new Error(`Telegram 资源路径越界：${filePath}`);
@@ -175,12 +161,6 @@ export async function ensureTelegramResourceInputs(input: { executable: string; 
   if (input.isPackaged || !input.hasDevelopmentCredentials) {
     await ensureResourceFile(input.appCredentialsFile, pathForPlatform(deps.platform).join(input.resourcesPath, "telegram-bot-api"), deps);
   }
-}
-
-export async function ensurePrivateTelegramFile(filePath: string, privateRootDir: string, deps: TelegramPathSecurityDeps): Promise<void> {
-  if (!canonicalInside(filePath, privateRootDir, deps.platform)) throw new Error("Telegram 私有文件路径越界");
-  await inspectPrivateComponent(privateRootDir, "directory", deps);
-  await inspectPrivateComponent(filePath, "file", deps);
 }
 
 export function buildTelegramBotApiChildEnv(baseEnv: NodeJS.ProcessEnv, appCredentials: TelegramAppCredentials): NodeJS.ProcessEnv {

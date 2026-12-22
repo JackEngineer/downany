@@ -13,12 +13,16 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from src.core.downloader import DownloadResult
 from src.core.error_codes import OutputVerificationFailed
 from src.core.output_paths import FinalPathPlan, build_final_path_plan
 from src.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    # DownloadResult lives beside yt-dlp; keep commit off that import path at runtime.
+    from src.core.downloader import DownloadResult
 
 logger = setup_logger("OutputCommit")
 

@@ -12,7 +12,9 @@ __pycache__/
 .pytest_cache/
 *.log
 .start_app_last.log
-.cursor/
+.cursor/*
+!.cursor/skills/
+!.cursor/skills/**
 .claude/
 .trae/
 .superpowers/
@@ -45,3 +47,5 @@ desktop/resources/third-party-licenses/**
 .build/process-host/
 .build/vcpkg/
 .build/vcpkg_installed/
+# Local audit trails (committed copies live under docs/superpowers/audit when needed)
+.audit/

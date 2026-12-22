@@ -37,19 +37,9 @@ from src.core.error_codes import (
 )
 from src.core.login_policy import effective_login_options, validate_login_mode, prefers_public_download
 from src.core.douyin_url import is_douyin_url, normalize_douyin_url
-from src.core.downloader import (
-    DownloadCancelled,
-    Downloader,
-    SourceFacts,
-)
 from src.core.events import EventEmitter
 from src.core.interfaces import DownloadConfig, HistoryWriter, OutputReadySink
-from src.core.local_thumbnail import ensure_local_thumbnail
-from src.core.media_verifier import VerificationExpectation, verify_media
-from src.core.output_commit import (
-    commit_output_bundle,
-    rollback_committed_output,
-)
+from src.core.media_verifier import VerificationExpectation
 from src.core.output_contract import MediaKind, OutputPlan, SubtitleMode, compile_output_plan
 from src.core.platform_detector import (
     PlatformDetector,
@@ -71,11 +61,72 @@ from src.core.queue_ordering import (
     queue_sort_key as _scheduler_key,
 )
 from src.core.url_normalizer import normalize_download_url
-from src.core.video_info_extractor import VideoInfoExtractor
 from src.data.models import DownloadRecord
 from src.data.queue_store import QueueStore
 from src.sidecar.bin_paths import resolve_media_toolchain
 from src.utils.logger import setup_logger
+
+# yt-dlp-backed symbols stay unbound until a download worker runs so Sidecar
+# module import / hello / ping do not pay the engine import. Tests may patch
+# these module attributes before the first download.
+Downloader = None
+DownloadCancelled = None
+SourceFacts = None
+verify_media = None
+commit_output_bundle = None
+rollback_committed_output = None
+ensure_local_thumbnail = None
+
+
+class VideoInfoExtractor:
+    """Patchable stand-in; loads the real extractor on first use."""
+
+    @staticmethod
+    def extract(*args, **kwargs):
+        from src.core.video_info_extractor import VideoInfoExtractor as _Real
+
+        return _Real.extract(*args, **kwargs)
+
+
+def _ensure_ytdlp_runtime() -> None:
+    """Deferred imports: keep Sidecar hello/ping off the yt-dlp import path."""
+    global Downloader, DownloadCancelled, SourceFacts
+    global verify_media, commit_output_bundle, rollback_committed_output, ensure_local_thumbnail
+    if Downloader is not None and DownloadCancelled is not None:
+        pass
+    else:
+        from src.core.downloader import (
+            DownloadCancelled as _DownloadCancelled,
+            Downloader as _Downloader,
+            SourceFacts as _SourceFacts,
+        )
+
+        if Downloader is None:
+            Downloader = _Downloader
+        if DownloadCancelled is None:
+            DownloadCancelled = _DownloadCancelled
+        if SourceFacts is None:
+            SourceFacts = _SourceFacts
+
+    if verify_media is None:
+        from src.core.media_verifier import verify_media as _verify_media
+
+        verify_media = _verify_media
+    if commit_output_bundle is None or rollback_committed_output is None:
+        from src.core.output_commit import (
+            commit_output_bundle as _commit_output_bundle,
+            rollback_committed_output as _rollback_committed_output,
+        )
+
+        if commit_output_bundle is None:
+            commit_output_bundle = _commit_output_bundle
+        if rollback_committed_output is None:
+            rollback_committed_output = _rollback_committed_output
+    if ensure_local_thumbnail is None:
+        from src.core.local_thumbnail import ensure_local_thumbnail as _ensure_local_thumbnail
+
+        ensure_local_thumbnail = _ensure_local_thumbnail
+
 
 logger = setup_logger("DownloadManager")
 
@@ -1048,6 +1099,8 @@ class DownloadManager:
                 threading.Event().wait(0.3)
 
     def _download_task(self, task: DownloadTask):
+        _ensure_ytdlp_runtime()
+
         try:
             with self._lock:
                 if self.tasks.get(task.id) is not task:

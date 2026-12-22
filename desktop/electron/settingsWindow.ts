@@ -63,7 +63,3 @@ export function openSettingsWindow(
   });
   return settingsWindow;
 }
-
-export function getSettingsWindow(): BrowserWindow | null {
-  return settingsWindow;
-}

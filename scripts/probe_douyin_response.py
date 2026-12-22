@@ -3,7 +3,7 @@
 
 用法：预设 DOWNANY_DOUYIN_01 后执行 --output 新的相对路径.json。
 Cookie 与响应仅留内存；JSON 只记录固定布尔、计数、状态与类别。
-不复制数据库，不写浏览器数据，不跟随重定向，不下载视频。
+Windows 只在临时目录打开数据库副本并随即删除；不写浏览器数据，不跟随重定向，不下载视频。
 """
 from __future__ import annotations
 
@@ -13,12 +13,14 @@ import http.cookiejar
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import ssl
 import sys
+import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -105,9 +107,30 @@ def empty_cookie_jar():
     ))
 
 
+@contextmanager
+def _snapshot_connection(path, *, immutable):
+    resolved = path.resolve()
+    if sys.platform != "win32":
+        uri = resolved.as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+            yield conn
+        return
+    # URI mode=ro can block forever inside sqlite3_open while a WAL peer is live.
+    # pytest-timeout cannot interrupt that C call, so open a private copy by path.
+    with tempfile.TemporaryDirectory(prefix="downany-probe-", ignore_cleanup_errors=True) as directory:
+        target = Path(directory) / resolved.name
+        shutil.copyfile(resolved, target)
+        if not immutable:
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(resolved) + suffix)
+                if sidecar.is_file():
+                    shutil.copyfile(sidecar, Path(str(target) + suffix))
+        with closing(sqlite3.connect(os.fspath(target), timeout=2)) as conn:
+            yield conn
+
+
 def read_snapshot(path, *, immutable):
-    uri = path.resolve().as_uri() + "?mode=ro" + ("&immutable=1" if immutable else "")
-    with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+    with _snapshot_connection(path, immutable=immutable) as conn:
         conn.execute("PRAGMA query_only=ON")
         schema = int(conn.execute("PRAGMA user_version").fetchone()[0])
         rows = conn.execute(
