@@ -33,6 +33,11 @@ export const Methods = [
   "updater.getEngineState",
   "updater.freezeEngine",
   "updater.unfreezeEngine",
+  "harness.listProcessors",
+  "harness.run",
+  "harness.getRun",
+  "harness.listRuns",
+  "harness.cancelRun",
 ] as const;
 
 export type Method = (typeof Methods)[number];

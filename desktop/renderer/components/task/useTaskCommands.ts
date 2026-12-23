@@ -2,13 +2,14 @@ import { useCallback, useMemo, useRef } from "react";
 
 import { t } from "../../i18n";
 import {
+  harnessRun,
   openExtractWindow,
   openPath,
   openSettings as openSettingsWindow,
   request,
 } from "../../lib/api";
 import { refreshQueueAfterChange } from "../../lib/refreshQueue";
-import type { TaskSnapshot } from "../../lib/types";
+import type { HarnessStep, TaskSnapshot } from "../../lib/types";
 import { useAppStore } from "../../store/appStore";
 
 export interface TaskCommands {
@@ -29,6 +30,18 @@ export interface TaskCommands {
   openSettings: (focus?: SettingsFocus) => Promise<void>;
   exportDiagnostics: () => Promise<void>;
   openAppDownload: () => Promise<void>;
+  runHarnessPostProcess: () => Promise<void>;
+}
+
+export const DEFAULT_HARNESS_STEPS: readonly HarnessStep[] = [
+  { name: "probe_media" },
+  { name: "extract_audio" },
+  { name: "summarize_content" },
+  { name: "organize_output" },
+];
+
+export function harnessStepsForRun(configured: HarnessStep[] | undefined): HarnessStep[] {
+  return configured?.length ? configured : [...DEFAULT_HARNESS_STEPS];
 }
 
 export type SettingsFocus = "cookies" | "network" | "downloadTool" | "download";
@@ -97,6 +110,16 @@ export function useTaskCommands(task: TaskSnapshot): TaskCommands {
     }
   }, [pushToast]);
 
+  const runHarnessPostProcess = useCallback(async () => {
+    try {
+      const steps = harnessStepsForRun(useAppStore.getState().settings?.harness_steps);
+      await harnessRun({ taskId: task.id, steps });
+      pushToast({ kind: "info", title: t("harness.started") });
+    } catch {
+      pushToast({ kind: "error", title: t("harness.startFailed") });
+    }
+  }, [pushToast, task.id]);
+
   const safeOpen = useCallback(async (action: () => Promise<unknown>, titleKey: string) => {
     try {
       await action();
@@ -146,7 +169,8 @@ export function useTaskCommands(task: TaskSnapshot): TaskCommands {
         safeOpen(() => openSettingsWindow(focus), "settings.openFailed"),
       exportDiagnostics,
       openAppDownload,
+      runHarnessPostProcess,
     }),
-    [exportDiagnostics, openAppDownload, pushToast, run, safeOpen, task.id, task.file_path, task.url, update],
+    [exportDiagnostics, openAppDownload, pushToast, run, runHarnessPostProcess, safeOpen, task.id, task.file_path, task.url, update],
   );
 }

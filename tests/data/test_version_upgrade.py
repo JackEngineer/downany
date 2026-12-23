@@ -74,7 +74,12 @@ def test_old_settings_preserve_unknown_fields_routing_and_exact_offset_after_sav
     config.update_from_dict({"concurrent_downloads": 4})
     reopened = JsonConfig(str(legacy["config"]))
     actual = reopened.to_dict()
-    assert actual == {**legacy["settings"], "concurrent_downloads": 4}
+    assert actual == {
+        **legacy["settings"],
+        "concurrent_downloads": 4,
+        "harness_auto_run": False,
+        "harness_steps": [],
+    }
     assert actual["telegram_next_update_offset"] == "9007199254740993"
     assert actual["fixture_unknown_preference"] == {"retain": True}
     assert reopened.build_download_options().output_path == str(legacy["output"])

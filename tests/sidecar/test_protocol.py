@@ -92,6 +92,11 @@ def test_required_methods_exist():
         "telegram.cancelPending",
         "telegram.getTargetBlock",
         "telegram.clearTargetBlock",
+        "harness.listProcessors",
+        "harness.run",
+        "harness.getRun",
+        "harness.listRuns",
+        "harness.cancelRun",
     }
     assert {m.value for m in Method} == required
 

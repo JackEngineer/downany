@@ -1,8 +1,9 @@
 import { cleanup } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { taskFixture } from "../../test/taskFixture";
-import { buildTaskContextTemplate, calculateTaskMenuPosition } from "./TaskActionsMenu";
+import { buildTaskContextTemplate, calculateTaskMenuPosition, dispatchTaskAction } from "./TaskActionsMenu";
+import type { TaskCommands } from "./useTaskCommands";
 
 afterEach(cleanup);
 
@@ -41,5 +42,26 @@ describe("menu anchor clipping", () => {
   it("keeps partially visible anchors usable", () => {
     expect(calculateTaskMenuPosition(trigger, menu, 760, 560,
       [{left: 150, right: 760, top: 220, bottom: 560}])).not.toBeNull();
+  });
+});
+
+describe("post-processing menu item", () => {
+  it("is offered only for completed tasks with a file", () => {
+    const has = (overrides: Parameters<typeof taskFixture>[0]) =>
+      buildTaskContextTemplate(taskFixture(overrides)).some((item) => item.id === "harness");
+    expect(has({ status: "completed", file_path: "/tmp/video.mp4" })).toBe(true);
+    expect(buildTaskContextTemplate(taskFixture({ status: "completed", file_path: "/tmp/video.mp4" }))
+      .find((item) => item.id === "harness")?.label).toBe("运行后处理");
+    for (const status of ["pending", "downloading", "paused", "failed", "cancelled"]) {
+      expect(has({ status, file_path: "/tmp/video.mp4" })).toBe(false);
+    }
+    expect(has({ status: "completed", file_path: "" })).toBe(false);
+  });
+
+  it("dispatches to the post-processing command", async () => {
+    const runHarnessPostProcess = vi.fn().mockResolvedValue(undefined);
+    const commands = { runHarnessPostProcess } as unknown as TaskCommands;
+    await dispatchTaskAction("harness", taskFixture({ status: "completed" }), commands, () => undefined, async () => undefined);
+    expect(runHarnessPostProcess).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,12 +9,14 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional, TextIO
 
 from src.core.download_manager import DownloadManager
+from src.core.download_task import DownloadTask
 from src.data.database import HistoryDB
 from src.data.json_config import JsonConfig
 from src.data.queue_store import QueueStore
 from src.data.telegram_delivery_store import TelegramDeliveryStore
 from src.sidecar.codec import ProtocolError, decode_line, encode_message
 from src.sidecar.handlers import HandlerContext, HandlerError, dispatch
+from src.sidecar.harness_service import HarnessService
 from src.sidecar.migration import run_migration
 from src.sidecar.paths import AppPaths
 from src.sidecar.telegram_delivery_service import TelegramDeliveryService
@@ -31,6 +33,33 @@ from src.utils.logger import setup_logger
 logger = setup_logger("SidecarServer")
 
 _PROGRESS_MIN_INTERVAL = 0.2
+
+
+class _OutputReadyFanout:
+    """Telegram 保持原有成品登记语义；成品就绪后再交给自动后处理。"""
+
+    def __init__(self, telegram: TelegramDeliveryService, harness: HarnessService):
+        self._telegram = telegram
+        self._harness = harness
+
+    def mark_processing(self, task: DownloadTask, owner_id: str, lease_expires_at: str) -> None:
+        self._telegram.mark_processing(task, owner_id, lease_expires_at)
+
+    def mark_processing_failed(
+        self, task: DownloadTask, owner_id: str, error_message: str,
+    ) -> Optional[dict]:
+        return self._telegram.mark_processing_failed(task, owner_id, error_message)
+
+    def renew_processing(self, task_id: str, owner_id: str, lease_expires_at: str) -> None:
+        self._telegram.renew_processing(task_id, owner_id, lease_expires_at)
+
+    def mark_ready(
+        self, task: DownloadTask, owner_id: Optional[str] = None, *, refresh_config: bool = False,
+    ) -> Optional[dict]:
+        try:
+            return self._telegram.mark_ready(task, owner_id, refresh_config=refresh_config)
+        finally:
+            self._harness.on_output_ready(task)
 
 
 class SidecarServer:
@@ -67,12 +96,13 @@ class SidecarServer:
         telegram = TelegramDeliveryService(config, telegram_store)
         telegram.recover_delivery_leases()
         telegram.recover_output_records()
+        harness = HarnessService(paths, config)
         manager = DownloadManager(
             config=config,
             db=db,
             queue_store=store,
             temp_dir=str(paths.temp_dir),
-            output_ready_sink=telegram,
+            output_ready_sink=_OutputReadyFanout(telegram, harness),
         )
         manager.restore_tasks()
         manager.start()
@@ -85,10 +115,12 @@ class SidecarServer:
             paths=paths,
             telegram=telegram,
             last_migration=migration_result,
+            harness=harness,
         )
         server = cls(ctx, paths)
         ctx.emit_event = server._write_event
         telegram.set_event_emitter(server._write_event)
+        harness.set_event_emitter(server._write_event)
         server._unsubscribe = manager.events.subscribe(server._on_manager_event)
         return server
 
@@ -281,6 +313,8 @@ class SidecarServer:
         parsers_stopped = self.ctx.cancel_parse_jobs()
         if not parsers_stopped:
             logger.error("链接解析未能全部停止")
+        if self.ctx.harness is not None and not self.ctx.harness.shutdown():
+            logger.error("后处理未能全部停止")
         try:
             self.ctx.manager.stop()
         except Exception as exc:

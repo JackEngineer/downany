@@ -115,7 +115,54 @@ export interface AppSettings {
   embed_metadata?: boolean;
   concurrent_fragments?: number;
   telemetry_enabled?: boolean;
+  harness_auto_run?: boolean;
+  harness_steps?: HarnessStep[];
   [key: string]: unknown;
+}
+
+export interface HarnessStep {
+  name: string;
+  params?: Record<string, unknown>;
+}
+
+export interface HarnessProcessor {
+  name: string;
+  domain: string;
+  description: string;
+  params: Record<string, string>;
+}
+
+export type HarnessRunStatus = "pending" | "downloading" | "post_processing" | "completed" | "failed";
+
+export interface HarnessArtifact {
+  kind: string;
+  path: string;
+  producer: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface HarnessStepResult {
+  step_name: string;
+  domain: string;
+  status: "pending" | "running" | "completed" | "skipped" | "failed";
+  produced: HarnessArtifact[];
+  message: string;
+  error_code: string | null;
+  duration_ms: number;
+  idempotency_key: string;
+}
+
+export interface HarnessRun {
+  run_id: string;
+  task_id: string;
+  status: HarnessRunStatus;
+  active: boolean;
+  work_dir: string;
+  source_artifacts: HarnessArtifact[];
+  step_results: HarnessStepResult[];
+  error: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AppSnapshot {

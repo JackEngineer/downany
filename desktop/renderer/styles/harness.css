@@ -1,0 +1,11 @@
+.workbench.current-shell .harness-panel { order: 6; }
+.workbench .harness-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.workbench .harness-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.workbench .harness-step__name { color: var(--text); font-weight: 600; }
+.workbench .harness-step__status { color: var(--text-secondary); }
+.workbench .harness-step--completed .harness-step__status { color: var(--green); }
+.workbench .harness-step--failed .harness-step__status { color: var(--red); }
+.workbench .harness-step--running .harness-step__status { color: var(--accent); }
+.workbench .harness-step__files { grid-column: 1 / -1; color: var(--text-muted); font-size: 11px; overflow-wrap: anywhere; }
+.workbench .harness-error { margin: 8px 0 0; color: var(--red); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.workbench .harness-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
