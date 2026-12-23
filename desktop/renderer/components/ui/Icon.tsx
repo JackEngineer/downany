@@ -17,7 +17,8 @@ export type IconName =
   | "download"
   | "check"
   | "chevron-down"
-  | "chevron-right";
+  | "chevron-right"
+  | "chat";
 
 export interface IconProps {
   name: IconName;
@@ -104,6 +105,8 @@ function glyph(name: IconName): JSX.Element {
       return <path d="m7 9 5 5 5-5" />;
     case "chevron-right":
       return <path d="m9 7 5 5-5 5" />;
+    case "chat":
+      return <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 4v-4h0.5A2.5 2.5 0 0 1 5 12.5Z" />;
     default: {
       const exhaustive: never = name;
       return exhaustive;

@@ -33,7 +33,7 @@ export function Shell() {
       } else if ((e.key === "v" || e.key === "V") && !isEditableTarget(e.target)) {
         e.preventDefault();
         void window.api.readClipboardText().then((text) => {
-          if (text) useAppStore.getState().setPendingAddUrls([text]);
+          if (text) useAppStore.getState().sendToAgent(text);
         });
       }
     };
@@ -52,7 +52,7 @@ export function Shell() {
         e.dataTransfer?.getData("text/uri-list") ||
         e.dataTransfer?.getData("text/plain") ||
         "";
-      if (text) useAppStore.getState().setPendingAddUrls([text]);
+      if (text) useAppStore.getState().sendToAgent(text);
     };
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("drop", onDrop);
@@ -64,12 +64,9 @@ export function Shell() {
 
   useEffect(() => {
     return window.api.onNavigate((next) => {
+      // "new" opens the assistant composer; TaskWorkbench owns that view switch.
       const store = useAppStore.getState();
-      if (next === "new") {
-        store.setSearchMode("filter");
-        store.setFilter("all");
-        store.requestAddFocus();
-      } else if (next === "queue") {
+      if (next === "queue") {
         store.setSearchMode("filter");
         store.setFilter("active");
       } else if (next === "history") {

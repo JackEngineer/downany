@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ConnectionState, ProtocolEvent } from "./protocol";
 import type { MediaInfo, ExportJob, ExportRequest } from "./mediaTypes";
 import type { RuntimeInfo } from "./runtimeInfo";
+import type { AgentChatConfig, AgentChatConfigInput, AgentChatEndpoint } from "./agentChatTypes";
 import type {
   TelegramConfig,
   TelegramDeliverySummary,
@@ -41,6 +42,11 @@ const api = {
     export: (input: ExportRequest): Promise<ExportJob> => ipcRenderer.invoke("media:export", input),
     cancel: (id: string): Promise<void> => ipcRenderer.invoke("media:cancel", id),
     open: (taskId: string, fileId: string, reveal = false): Promise<void> => ipcRenderer.invoke("media:open", taskId, fileId, reveal),
+  },
+  chat: {
+    getEndpoint: (): Promise<AgentChatEndpoint> => ipcRenderer.invoke("chat:getEndpoint"),
+    getConfig: (): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:getConfig"),
+    saveConfig: (input: AgentChatConfigInput): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:saveConfig", input),
   },
   request(method: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     return ipcRenderer.invoke("sidecar:request", method, payload);

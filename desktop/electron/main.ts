@@ -9,9 +9,11 @@ import {
   nativeTheme,
   net,
   protocol,
+  safeStorage,
   session,
   shell,
 } from "electron";
+import { AgentChatService, type AgentChatConfigInput } from "./agentChat";
 import { MediaWorkbench } from "./mediaWorkbench";
 import type { ExportRequest } from "./mediaTypes";
 import { writeStderr } from "./stdio";
@@ -88,6 +90,7 @@ import { createQuitHandler } from "./quitSequence";
 const LOCAL_THUMB_SCHEME = "downany-thumb";
 
 let mediaWorkbench: MediaWorkbench | undefined;
+let agentChat: AgentChatService | undefined;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "downany-media", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -928,6 +931,22 @@ function registerIpc(): void {
   ipcMain.handle("media:open", async (_event, taskId: unknown, fileId: unknown, reveal: unknown) => {
     try { const filePath = await mediaWorkbench!.filePath(taskId, fileId); if (reveal === true) shell.showItemInFolder(filePath); else { const error = await shell.openPath(filePath); if (error) throw Error("open_failed"); } } catch { throw Error("文件不存在或无法打开"); }
   });
+  agentChat = new AgentChatService({
+    dataDir: downanyDataDir(),
+    codec: safeStorage,
+    sidecarRequest: async (method, payload) => {
+      if (sidecarStartup) await sidecarStartup;
+      if (!sidecar || engineActivating || isQuitting) throw new Error("下载服务未就绪，请稍后重试");
+      return sidecar.request(method, payload);
+    },
+    log: (message) => writeStderr(`${message}\n`),
+  });
+  ipcMain.handle("chat:getEndpoint", (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("仅主窗口可使用助手");
+    return agentChat!.getEndpoint();
+  });
+  ipcMain.handle("chat:getConfig", () => agentChat!.getConfig());
+  ipcMain.handle("chat:saveConfig", (_event, input: AgentChatConfigInput) => agentChat!.saveConfig(input));
   ipcMain.handle("sidecar:request", async (_evt, method: string, payload: unknown) => {
     if (sidecarStartup) {
       await sidecarStartup;
@@ -1135,6 +1154,7 @@ app.on("before-quit", createQuitHandler(async () => {
   clipboardWatcher.stop();
   tray.disable();
   stopBridge();
+  await agentChat?.close();
   await engineUpdater?.stop();
   try {
     // Telegram worker 的 lease/终态写入必须先于 Sidecar shutdown，避免

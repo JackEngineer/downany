@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppRoute, DesktopApi, ExternalEnqueuePayload } from "../../electron/preload";
@@ -32,6 +32,8 @@ beforeEach(() => {
     settings: null,
     tasks: [],
     toasts: [],
+    pendingAddUrls: null,
+    pendingAgentMessage: null,
   });
   window.api = ({
     platform: "darwin",
@@ -50,6 +52,11 @@ beforeEach(() => {
       return () => undefined;
     }),
     onEvent: vi.fn(() => () => undefined),
+    chat: {
+      getConfig: vi.fn().mockResolvedValue({ baseUrl: "", model: "", hasApiKey: false }),
+      saveConfig: vi.fn(),
+      getEndpoint: vi.fn().mockResolvedValue({ url: "http://127.0.0.1:43210/api/chat", token: "a".repeat(64) }),
+    },
   } satisfies Partial<DesktopApi>) as unknown as DesktopApi;
 });
 
@@ -88,6 +95,37 @@ describe("Shell network search workspace", () => {
     render(<Shell />);
     await act(async () => enqueue?.({ count: 1, urls: ["https://example.com/video.mp4"] }));
     expect(useAppStore.getState().toasts.map(({ kind }) => kind)).toEqual(["success", "info"]);
+  });
+
+  it("sends a globally pasted link to the assistant instead of the download dialog", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      'data: {"type":"start"}\n\ndata: {"type":"finish"}\n\ndata: [DONE]\n\n',
+      { status: 200, headers: { "Content-Type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.mocked(window.api.readClipboardText).mockResolvedValue("https://youtu.be/a");
+    render(<Shell />);
+    act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, bubbles: true })); });
+    expect(await screen.findByRole("region", { name: "下载助手" })).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+    expect(body.messages[0].parts[0]).toEqual({ type: "text", text: "https://youtu.be/a" });
+    expect(useAppStore.getState().pendingAddUrls).toBeNull();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it("routes a dropped link to the assistant", async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Shell />);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { getData: (type: string) => type === "text/plain" ? "https://youtu.be/b" : "" } });
+    act(() => { window.dispatchEvent(drop); });
+    expect(useAppStore.getState().pendingAddUrls).toBeNull();
+    expect(screen.getByRole("region", { name: "下载助手" })).toBeInTheDocument();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    vi.unstubAllGlobals();
   });
 
   it("does not expose the raw browser enqueue error", () => {
