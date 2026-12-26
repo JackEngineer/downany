@@ -31,7 +31,7 @@ function time(value: number): string { if (!Number.isFinite(value)) return "00:0
 
 export function TaskWorkbench() {
   const tasks=useAppStore(s=>s.tasks),filter=useAppStore(s=>s.filter),query=useAppStore(s=>s.searchQuery),sort=useAppStore(s=>s.sortOrder),searchMode=useAppStore(s=>s.searchMode),addSignal=useAppStore(s=>s.addFocusSignal),pendingAdd=useAppStore(s=>s.pendingAddUrls),agentMessageId=useAppStore(s=>s.pendingAgentMessage?.id);
-  const [attention,setAttention]=useState(false),[selected,setSelected]=useState(()=>localStorage.getItem("downany.selected-task")||""),[addOpen,setAddOpen]=useState(false),[management,setManagement]=useState<"tasks"|"queue"|"collections"|"assistant">("assistant"),[assistantOpened,setAssistantOpened]=useState(true),[composerFocus,setComposerFocus]=useState(0);
+  const [attention,setAttention]=useState(false),[selected,setSelected]=useState(()=>localStorage.getItem("downany.selected-task")||""),[addOpen,setAddOpen]=useState(false),[management,setManagement]=useState<"tasks"|"queue"|"collections"|"assistant">("assistant"),[assistantOpened,setAssistantOpened]=useState(true),[composerFocus,setComposerFocus]=useState(0),[drawerOpen,setDrawerOpen]=useState(false);
   const searchRef=useRef<HTMLInputElement>(null),appMenu=useRef<HTMLDetailsElement>(null),viewQueries=useRef<Record<string,string>>({}),navigateRef=useRef<(next:string)=>void>(()=>undefined),scopeRef=useRef("");
   const locale=useLocale();const scope=searchMode==="network"?"discover":filter==="history"?"history":management;
   const visible=useMemo(()=>sortDownloadTasks(tasks,sort,filter==="completed").filter(t=>(!attention||["failed","cancelled"].includes(t.status))&&(filter!=="active"||isActiveStatus(t.status))&&(filter!=="completed"||t.status==="completed")&&(!query.trim()||`${t.title} ${sourceName(t)} ${t.group_title||""}`.toLowerCase().includes(query.trim().toLowerCase()))),[tasks,sort,filter,attention,query]);
@@ -55,13 +55,15 @@ export function TaskWorkbench() {
   const selectedFilter=filters.find(f=>f.id===(attention?"attention":filter))||filters[0];
   const filterIcons={all:"folder",active:"download",completed:"check",attention:"warning"} as const;
   const chooseFilter=(id:string)=>{if(scope!=="tasks")navigate("tasks");store.setFilter(id==="attention"?"all":id as "all"|"active"|"completed");setAttention(id==="attention");};
-  return <div className={`workbench wb-shell-modern current-shell wb-view-${scope}`}>
+  const activeCount=tasks.filter(v=>v.status==="downloading").length;
+  const minimalAgent=scope==="assistant"&&!drawerOpen;
+  return <div className={`workbench wb-shell-modern current-shell wb-view-${scope}${minimalAgent?" wb-agent-minimal":""}`}>
     <header className="titlebar wb-app-toolbar">
       <details ref={appMenu} className="wb-app-menu" onKeyDown={e=>{if(e.key==="Escape"&&appMenu.current){e.preventDefault();appMenu.current.open=false;appMenu.current.querySelector('summary')?.focus();}}}>
         <summary aria-label="Downany应用菜单" title="Downany应用菜单"><BrandMark size={32}/><strong>Downany</strong><Icon name="chevron-down" size={12}/></summary>
         <div role="menu"><button role="menuitem" onClick={()=>{if(appMenu.current)appMenu.current.open=false;void window.api.openSettings();}}><Icon name="settings" size={16}/>设置…<kbd>⌘ ,</kbd></button></div>
       </details>
-      <div className="current-toolbar"><h1>{scope==="tasks"?selectedFilter.label:titles[scope]}</h1>{scope!=="discover"&&scope!=="assistant"&&search}{scope!=="assistant"&&<button className="primary titlebar-new wb-new-download" title={t("workbench.newDownload",locale)} onClick={openNewDownload}><Icon name="plus" size={16}/>{t("workbench.newDownload",locale)}</button>}</div>
+      <div className="current-toolbar"><h1>{scope==="tasks"?selectedFilter.label:titles[scope]}</h1>{scope!=="discover"&&scope!=="assistant"&&search}{scope==="assistant"?<div className="wb-agent-toolbar-actions"><button type="button" className="secondary compact" aria-expanded={drawerOpen} onClick={()=>setDrawerOpen(open=>!open)}><Icon name="folder" size={15}/>{t(drawerOpen?"workbench.hideDrawer":"workbench.toggleDrawer",locale)}{activeCount>0&&<span className="filter-count">{activeCount}</span>}</button><button type="button" className="secondary compact" onClick={()=>void window.api.openSettings()}><Icon name="settings" size={15}/>设置</button></div>:<button className="primary titlebar-new wb-new-download" title={t("workbench.newDownload",locale)} onClick={openNewDownload}><Icon name="plus" size={16}/>{t("workbench.newDownload",locale)}</button>}</div>
     </header>
     <NewDownloadDialog open={addOpen} onClose={()=>setAddOpen(false)}/>
     <div className="workspace">

@@ -939,6 +939,20 @@ function registerIpc(): void {
       if (!sidecar || engineActivating || isQuitting) throw new Error("下载服务未就绪，请稍后重试");
       return sidecar.request(method, payload);
     },
+    onSidecarEvent: (handler) => {
+      const target = sidecar;
+      if (!target) return () => undefined;
+      target.on("event", handler);
+      return () => { target.off("event", handler); };
+    },
+    openPath: async (target, reveal) => {
+      if (reveal) {
+        shell.showItemInFolder(target);
+        return;
+      }
+      const err = await shell.openPath(target);
+      if (err) throw new Error(err);
+    },
     log: (message) => writeStderr(`${message}\n`),
   });
   ipcMain.handle("chat:getEndpoint", (event) => {

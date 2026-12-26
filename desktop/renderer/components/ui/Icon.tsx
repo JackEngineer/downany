@@ -18,6 +18,8 @@ export type IconName =
   | "check"
   | "chevron-down"
   | "chevron-right"
+  | "arrow-up"
+  | "stop"
   | "chat";
 
 export interface IconProps {
@@ -105,6 +107,10 @@ function glyph(name: IconName): JSX.Element {
       return <path d="m7 9 5 5 5-5" />;
     case "chevron-right":
       return <path d="m9 7 5 5-5 5" />;
+    case "arrow-up":
+      return <path d="M12 19V5M6 11l6-6 6 6" />;
+    case "stop":
+      return <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" />;
     case "chat":
       return <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 4v-4h0.5A2.5 2.5 0 0 1 5 12.5Z" />;
     default: {

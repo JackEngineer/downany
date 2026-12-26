@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { createOpenAI } from "@ai-sdk/openai";
 import {
@@ -34,8 +34,19 @@ const URL_PATTERN = /https?:\/\/[^\s<>"'`，。！？；：、（）【】《》
 const TRAILING_URL_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 const FILLER_PATTERN = /[\s\p{P}\p{S}]+/gu;
 const NEED_MODEL_TEXT = "直接粘贴视频链接即可开始下载。查看任务、后处理等其他操作需要先在“模型配置”中填写服务地址和模型名称。";
+export const SEARCH_TIMEOUT_MS = 30_000;
+const SEARCH_RESULT_EVENT = "search.result";
 
 export type SidecarRequest = (method: string, payload: Record<string, unknown>) => Promise<unknown>;
+export type SidecarEvent = { event: string; payload: Record<string, unknown> };
+export type SubscribeSidecarEvents = (handler: (event: SidecarEvent) => void) => () => void;
+export type WaitForSearchResult = (searchId: string, timeoutMs: number, signal?: AbortSignal) => Promise<unknown>;
+export type OpenOutputPath = (target: string, reveal: boolean) => Promise<void>;
+export type AgentToolsOptions = {
+  waitForSearchResult?: WaitForSearchResult;
+  searchTimeoutMs?: number;
+  openPath?: OpenOutputPath;
+};
 
 /** Electron `safeStorage` 的最小子集，便于在无界面测试中替换。 */
 export interface SecretCodec {
@@ -52,10 +63,13 @@ type StoredConfig = {
 };
 
 export const AGENT_SYSTEM_PROMPT = [
-  "你是 Downany · 百纳 的下载助手，帮助用户下载视频并对已下载的文件做后处理。",
-  "能力：查看最近的下载任务、按链接新建下载（可选画质、仅音频、字幕）、查看可用的后处理步骤、对已完成的任务运行后处理（读取媒体信息、提取音频、剪辑、抽帧、语音转文字、生成简报、整理文件等），以及查询或停止后处理。",
-  "只通过提供的工具操作，不要编造任务编号或结果；需要任务编号时先查询任务列表。回答简洁，默认使用用户的语言。",
-  "You are the Downany download assistant. Use the provided tools to list tasks, start downloads, and run or inspect post-processing. Never invent task IDs; reply concisely in the user's language.",
+  "你是 Downany · 百纳 的下载助手，应用的所有日常操作都通过你完成。",
+  "能力：按关键词搜索视频、按链接新建下载（可选画质、仅音频、字幕）、查看并控制下载任务（暂停、继续、取消、重试、删除、全部暂停/继续、清理已完成）、查看下载历史、查看和修改下载与后处理设置、运行/查询/取消下载后处理（读取媒体信息、提取音频、剪辑、抽帧、语音转文字、生成简报、整理文件等），以及在文件夹中打开已下载文件或产物目录。",
+  "只通过提供的工具操作，不要编造链接、任务编号或结果；需要任务编号时先查询任务列表。回答简洁，默认使用用户的语言。",
+  "找视频：泛搜索混有广告和旧内容，优先把频道名或 @handle 写进查询，“最新”类需求加时间短语（如 AI news this week）；标注“首映 / Premieres”的还没上传、直播与 Shorts 单独说明。",
+  "先列候选（标题、频道、时长、链接）让用户挑；只有用户明确要求下载或选定后才调用 download_video。",
+  "要转写、总结、章节或金句：先下载时带字幕，或下载完成后运行语音转文字，再生成简报；转写很长（约 5 万字以上）时分块总结后合并，时间戳与引文须来自转写。",
+  "You are the Downany download assistant and primary interface. Use the provided tools to search, download, control tasks, inspect history, view or update settings, run post-processing, and open outputs. Prefer channel-first, time-aware searches; show candidates and download only when asked. Never invent links or task IDs; reply concisely in the user's language.",
 ].join("\n");
 
 const qualitySchema = z.enum(["best", "1080p", "720p", "480p", "360p"]);
@@ -159,8 +173,81 @@ function linkSummary(started: number, failed: number, withNote: boolean): string
   return lines.join("\n");
 }
 
-export function createAgentTools(sidecarRequest: SidecarRequest) {
+const searchPlatformSchema = z.enum(["youtube", "bilibili", "dailymotion"]);
+
+type SearchInput = {
+  query: string;
+  platform?: z.infer<typeof searchPlatformSchema>;
+  maxResults?: number;
+};
+
+export type SearchToolItem = { title: string; uploader: string; duration: number; url: string; platform: string };
+
+function numeric(value: unknown): number {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function searchItems(payload: Record<string, unknown>, limit: number): SearchToolItem[] {
+  const items = Array.isArray(payload.items) ? payload.items as Array<Record<string, unknown> | null> : [];
+  return items
+    .map((item) => ({
+      title: text(item?.title).trim(),
+      uploader: text(item?.uploader).trim(),
+      duration: numeric(item?.duration),
+      url: text(item?.url).trim(),
+      platform: text(item?.platform),
+    }))
+    .filter((item) => item.title && item.url)
+    .slice(0, limit);
+}
+
+async function searchVideos(
+  sidecarRequest: SidecarRequest,
+  options: AgentToolsOptions,
+  { query, platform, maxResults }: SearchInput,
+  signal?: AbortSignal,
+): Promise<SearchToolItem[]> {
+  const wait = options.waitForSearchResult;
+  if (!wait) throw new Error("搜索暂不可用，请稍后再试");
+  const searchId = randomUUID();
+  const limit = maxResults ?? 10;
+  // 先订阅再发请求：快速结果可能早于 search.query 的响应到达。
+  const pending = wait(searchId, options.searchTimeoutMs ?? SEARCH_TIMEOUT_MS, signal);
+  try {
+    await sidecarRequest("search.query", { query, platform: platform ?? "youtube", maxResults: limit, searchId });
+  } catch (error) {
+    pending.catch(() => undefined);
+    throw error;
+  }
+  let result: unknown;
+  try {
+    result = await pending;
+  } catch (error) {
+    await sidecarRequest("search.cancel", { searchId }).catch(() => undefined);
+    if (signal?.aborted) throw error;
+    throw new Error("搜索超时，平台暂时没有返回结果，请稍后再试或换个更具体的关键词");
+  }
+  const payload = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+  if (payload.ok === false) throw new Error("搜索失败，请换个关键词或稍后再试");
+  return searchItems(payload, limit);
+}
+
+export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentToolsOptions = {}) {
   return {
+    search_videos: tool({
+      description: [
+        "按关键词在 YouTube / Bilibili / Dailymotion 搜索视频，返回标题、频道、时长（秒）和链接，供用户挑选；不会下载。",
+        "泛搜索混有广告和旧内容：优先把频道名或 @handle 写进 query（如 \"@TwoMinutePapers\"），找最新内容时加时间短语（如 \"AI news this week\"）。",
+        "Search videos by keyword. Prefer channel-first, time-aware queries; present results and download only when the user asks.",
+      ].join(" "),
+      inputSchema: z.object({
+        query: z.string().min(1).max(300).describe("搜索词，可含频道名 / @handle 与时间短语"),
+        platform: searchPlatformSchema.optional().describe("默认 youtube"),
+        maxResults: z.number().int().min(1).max(30).optional().describe("默认 10"),
+      }),
+      execute: (input, { abortSignal }) => searchVideos(sidecarRequest, options, input, abortSignal),
+    }),
     list_processors: tool({
       description: "列出可用的下载后处理步骤及其参数。List available post-processing steps.",
       inputSchema: z.object({}),
@@ -206,6 +293,121 @@ export function createAgentTools(sidecarRequest: SidecarRequest) {
       description: "停止一次正在运行的后处理。Cancel a running post-processing run.",
       inputSchema: z.object({ runId: z.string().min(1) }),
       execute: async ({ runId }) => sidecarRequest("harness.cancelRun", { runId }),
+    }),
+    manage_task: tool({
+      description: "控制下载任务：暂停、继续、取消、重试、删除单个任务，或全部暂停、全部继续、清理已完成。Control download tasks.",
+      inputSchema: z.object({
+        action: z.enum(["pause", "resume", "cancel", "retry", "remove", "pause_all", "resume_all", "clear_finished"]),
+        taskId: z.string().min(1).optional().describe("单任务操作（pause/resume/cancel/retry/remove）必填"),
+      }),
+      execute: async ({ action, taskId }) => {
+        switch (action) {
+          case "pause":
+            if (!taskId) throw new Error("暂停任务需要提供 taskId");
+            return sidecarRequest("download.pause", { taskId });
+          case "resume":
+            if (!taskId) throw new Error("继续任务需要提供 taskId");
+            return sidecarRequest("download.resume", { taskId });
+          case "cancel":
+            if (!taskId) throw new Error("取消任务需要提供 taskId");
+            return sidecarRequest("download.cancel", { taskId });
+          case "retry":
+            if (!taskId) throw new Error("重试任务需要提供 taskId");
+            return sidecarRequest("download.retry", { taskId });
+          case "remove":
+            if (!taskId) throw new Error("删除任务需要提供 taskId");
+            return sidecarRequest("download.remove", { taskId });
+          case "pause_all":
+            return sidecarRequest("download.pauseAll", {});
+          case "resume_all":
+            return sidecarRequest("download.resumeAll", {});
+          case "clear_finished":
+            return sidecarRequest("download.clearFinished", {});
+          default: {
+            const exhaustive: never = action;
+            return exhaustive;
+          }
+        }
+      },
+    }),
+    list_history: tool({
+      description: "查看历史下载记录（可按关键词筛选）。List download history.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(50).optional().describe("默认 20"),
+        query: z.string().max(200).optional(),
+      }),
+      execute: async ({ limit, query }) => sidecarRequest("history.list", {
+        limit: limit ?? 20,
+        offset: 0,
+        ...(query?.trim() ? { query: query.trim() } : {}),
+      }),
+    }),
+    get_settings: tool({
+      description: "查看当前下载与后处理设置（下载目录、默认画质、字幕、代理、自动后处理步骤等）。View app settings.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        const raw = (await sidecarRequest("settings.get", {})) as Record<string, unknown> | null;
+        if (!raw || typeof raw !== "object") return {};
+        return {
+          download_dir: raw.download_dir,
+          default_quality: raw.default_quality,
+          download_subtitles: raw.download_subtitles,
+          concurrent_downloads: raw.concurrent_downloads,
+          proxy_enabled: raw.proxy_enabled,
+          proxy_url: raw.proxy_url,
+          harness_auto_run: raw.harness_auto_run,
+          harness_steps: raw.harness_steps,
+          theme_mode: raw.theme_mode,
+        };
+      },
+    }),
+    update_settings: tool({
+      description: "修改下载与后处理设置（只传需要改的字段）。Update download or post-processing settings.",
+      inputSchema: z.object({
+        download_dir: z.string().min(1).optional(),
+        default_quality: qualitySchema.optional(),
+        download_subtitles: z.boolean().optional(),
+        concurrent_downloads: z.number().int().min(1).max(10).optional(),
+        proxy_enabled: z.boolean().optional(),
+        proxy_url: z.string().optional(),
+        harness_auto_run: z.boolean().optional(),
+        harness_steps: z.array(z.object({
+          name: z.string().min(1),
+          params: z.record(z.unknown()).optional(),
+        })).max(20).optional(),
+      }),
+      execute: async (patch) => {
+        const entries = Object.entries(patch).filter(([, value]) => value !== undefined);
+        if (!entries.length) throw new Error("请至少指定一项需要修改的设置");
+        return sidecarRequest("settings.update", Object.fromEntries(entries));
+      },
+    }),
+    open_output: tool({
+      description: "在文件夹中显示或直接打开已下载的视频文件或后处理产物目录。Open a completed task file or post-processing folder.",
+      inputSchema: z.object({
+        taskId: z.string().min(1).optional(),
+        runId: z.string().min(1).optional(),
+        reveal: z.boolean().optional().describe("默认 true（在文件夹中显示）；false 为直接打开"),
+      }),
+      execute: async ({ taskId, runId, reveal }) => {
+        if (!options.openPath) throw new Error("当前环境不支持打开本地文件");
+        const showInFolder = reveal ?? true;
+        if (runId) {
+          const run = (await sidecarRequest("harness.getRun", { runId })) as { work_dir?: unknown } | null;
+          const workDir = text(run?.work_dir);
+          if (!workDir) throw new Error("找不到该后处理运行的产物目录");
+          await options.openPath(workDir, showInFolder);
+          return { opened: workDir, reveal: showInFolder };
+        }
+        if (taskId) {
+          const tasks = summarizeTasks(await sidecarRequest("app.getSnapshot", {}));
+          const found = tasks.find((item) => item.id === taskId);
+          if (!found?.file_path) throw new Error("该任务尚未生成可打开的本地文件");
+          await options.openPath(found.file_path, showInFolder);
+          return { opened: found.file_path, reveal: showInFolder };
+        }
+        throw new Error("请提供 taskId 或 runId");
+      },
     }),
   };
 }
@@ -272,10 +474,40 @@ function friendlyStreamError(error: unknown): string {
   return "助手暂时无法回复，请稍后重试";
 }
 
+export function createSearchWaiter(subscribe: SubscribeSidecarEvents): WaitForSearchResult {
+  return (searchId, timeoutMs, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("搜索已取消"));
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    let settled = false;
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      unsubscribe?.();
+      finish();
+    };
+    const onAbort = () => settle(() => reject(new Error("搜索已取消")));
+    const timer = setTimeout(() => settle(() => reject(new Error("搜索超时"))), timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    unsubscribe = subscribe((event) => {
+      if (event.event === SEARCH_RESULT_EVENT && event.payload?.searchId === searchId) {
+        settle(() => resolve(event.payload));
+      }
+    });
+    if (settled) unsubscribe();
+  });
+}
+
 export type AgentChatServiceOptions = {
   dataDir: string;
   codec: SecretCodec;
   sidecarRequest: SidecarRequest;
+  onSidecarEvent?: SubscribeSidecarEvents;
+  openPath?: OpenOutputPath;
   createModel?: (config: { baseUrl: string; model: string; apiKey: string }) => LanguageModel;
   log?: (message: string) => void;
 };
@@ -291,7 +523,14 @@ export class AgentChatService {
 
   constructor(private readonly options: AgentChatServiceOptions) {
     this.configPath = path.join(options.dataDir, CONFIG_FILE);
-    this.tools = createAgentTools(options.sidecarRequest);
+    const subscribe = options.onSidecarEvent;
+    this.tools = createAgentTools(
+      options.sidecarRequest,
+      {
+        ...(subscribe ? { waitForSearchResult: createSearchWaiter(subscribe) } : {}),
+        ...(options.openPath ? { openPath: options.openPath } : {}),
+      },
+    );
   }
 
   getConfig(): AgentChatConfig {

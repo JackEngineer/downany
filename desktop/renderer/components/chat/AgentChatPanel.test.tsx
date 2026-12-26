@@ -36,7 +36,7 @@ describe("AgentChatPanel", () => {
   it("shows the model and three quick prompts before the first message", async () => {
     render(<AgentChatPanel />);
     expect(await screen.findByText("gpt-test")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "需要我帮你做什么？" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "今天想下载点什么？" })).toBeInTheDocument();
     for (const prompt of ["查看可用的后处理能力", "查看最近的下载任务", "帮我整理最近完成的视频"]) {
       expect(screen.getByRole("button", { name: prompt })).toBeInTheDocument();
     }
@@ -46,10 +46,10 @@ describe("AgentChatPanel", () => {
   it("explains that links still download when no model is configured", async () => {
     getConfig.mockResolvedValue({ baseUrl: "", model: "", hasApiKey: false });
     render(<AgentChatPanel />);
-    expect(await screen.findByText(/还没有配置模型：粘贴链接照常下载/)).toBeInTheDocument();
-    expect(screen.getByText(/把视频链接直接粘贴到这里就会开始下载/)).toBeInTheDocument();
+    expect(await screen.findByText(/未配置模型时只处理视频链接/)).toBeInTheDocument();
+    expect(screen.getByText(/粘贴视频链接就开始下载/)).toBeInTheDocument();
     expect(screen.getByText("未配置模型")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "给助手发消息" })).toHaveAttribute("placeholder", expect.stringContaining("粘贴视频链接直接下载"));
+    expect(screen.getByRole("textbox", { name: "给助手发消息" })).toHaveAttribute("placeholder", expect.stringContaining("粘贴链接"));
     expect(screen.getByRole("textbox", { name: "给助手发消息" })).toHaveFocus();
   });
 
@@ -150,8 +150,8 @@ describe("AgentChatPanel", () => {
     expect(card).toHaveTextContent("已完成");
     expect(card).toHaveTextContent("旅行视频");
 
-    fireEvent.click(screen.getByRole("button", { name: "清空对话" }));
-    expect(screen.getByRole("heading", { name: "需要我帮你做什么？" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新对话" }));
+    expect(screen.getByRole("heading", { name: "今天想下载点什么？" })).toBeInTheDocument();
   });
 
   it("shows the service error inline when the request is rejected", async () => {

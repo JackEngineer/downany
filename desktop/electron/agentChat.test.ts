@@ -11,6 +11,7 @@ import {
   AGENT_CHAT_MAX_STEPS,
   AgentChatService,
   createAgentTools,
+  createSearchWaiter,
   extractUrls,
   summarizeTasks,
   type SecretCodec,
@@ -259,7 +260,18 @@ describe("agent tools", () => {
     const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({});
     const tools = createAgentTools(sidecarRequest);
     expect(Object.keys(tools).sort()).toEqual([
-      "cancel_post_process", "download_video", "get_post_process_status", "list_processors", "list_tasks", "run_post_process",
+      "cancel_post_process",
+      "download_video",
+      "get_post_process_status",
+      "get_settings",
+      "list_history",
+      "list_processors",
+      "list_tasks",
+      "manage_task",
+      "open_output",
+      "run_post_process",
+      "search_videos",
+      "update_settings",
     ]);
     await tools.list_processors.execute!({}, toolOptions);
     sidecarRequest.mockResolvedValueOnce({ taskIds: ["t1", "t2", 3] });
@@ -278,6 +290,119 @@ describe("agent tools", () => {
       ["harness.getRun", { runId: "r1" }],
       ["harness.listRuns", { taskId: "t1", limit: 5 }],
       ["harness.cancelRun", { runId: "r1" }],
+    ]);
+  });
+
+  it("searches videos and normalizes the streamed result", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ searchId: "server-side-id" });
+    const seen: string[] = [];
+    const waitForSearchResult = vi.fn(async (searchId: string) => {
+      seen.push(searchId);
+      return {
+        ok: true,
+        items: [
+          { title: " 新论文速览 ", uploader: "Two Minute Papers", duration: "612", url: " https://youtu.be/a ", platform: "youtube" },
+          { title: "", uploader: "x", duration: 3, url: "https://youtu.be/b", platform: "youtube" },
+          { title: "第三条", uploader: "y", duration: 5, url: "https://youtu.be/c", platform: "youtube" },
+        ],
+      };
+    });
+    const tools = createAgentTools(sidecarRequest, { waitForSearchResult });
+    const items = await tools.search_videos.execute!({ query: "@TwoMinutePapers new paper", maxResults: 2 }, toolOptions);
+    expect(items).toEqual([
+      { title: "新论文速览", uploader: "Two Minute Papers", duration: 612, url: "https://youtu.be/a", platform: "youtube" },
+      { title: "第三条", uploader: "y", duration: 5, url: "https://youtu.be/c", platform: "youtube" },
+    ]);
+    expect(sidecarRequest).toHaveBeenCalledTimes(1);
+    expect(sidecarRequest).toHaveBeenCalledWith("search.query", {
+      query: "@TwoMinutePapers new paper", platform: "youtube", maxResults: 2, searchId: expect.any(String),
+    });
+    expect(seen).toEqual([expect.any(String)]);
+    expect(seen[0]).toBe((sidecarRequest.mock.calls[0][1] as { searchId: string }).searchId);
+    expect(seen[0].length).toBeGreaterThan(0);
+  });
+
+  it("reports search failures without leaking the backend error", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ searchId: "s1" });
+    const tools = createAgentTools(sidecarRequest, {
+      waitForSearchResult: async () => ({ ok: false, error: "raw backend secret detail" }),
+    });
+    await expect(tools.search_videos.execute!({ query: "AI news today" }, toolOptions))
+      .rejects.toThrow("搜索失败");
+    await expect(tools.search_videos.execute!({ query: "AI news today" }, toolOptions))
+      .rejects.not.toThrow("secret");
+  });
+
+  it("cancels the search when waiting times out", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({});
+    const tools = createAgentTools(sidecarRequest, {
+      waitForSearchResult: async () => { throw new Error("搜索超时"); },
+    });
+    await expect(tools.search_videos.execute!({ query: "@veritasium new video" }, toolOptions))
+      .rejects.toThrow("搜索超时");
+    expect(sidecarRequest.mock.calls.map(([method]) => method)).toEqual(["search.query", "search.cancel"]);
+    const cancelledId = (sidecarRequest.mock.calls[1][1] as { searchId: string }).searchId;
+    const queriedId = (sidecarRequest.mock.calls[0][1] as { searchId: string }).searchId;
+    expect(cancelledId).toBe(queriedId);
+  });
+
+  it("cannot search without an event waiter", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>();
+    const tools = createAgentTools(sidecarRequest);
+    await expect(tools.search_videos.execute!({ query: "AI news today" }, toolOptions))
+      .rejects.toThrow("搜索暂不可用");
+    expect(sidecarRequest).not.toHaveBeenCalled();
+  });
+
+  it("resolves the search waiter only for the matching searchId and times out otherwise", async () => {
+    const handlers = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
+    const wait = createSearchWaiter((handler) => {
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    });
+    const pending = wait("want-1", 5_000);
+    for (const handler of [...handlers]) {
+      handler({ event: "search.result", payload: { searchId: "other", ok: true, items: [] } });
+      handler({ event: "task.updated", payload: { searchId: "want-1" } });
+    }
+    expect(handlers.size).toBe(1);
+    for (const handler of [...handlers]) {
+      handler({ event: "search.result", payload: { searchId: "want-1", ok: true, items: [{ title: "t" }] } });
+    }
+    await expect(pending).resolves.toEqual({ searchId: "want-1", ok: true, items: [{ title: "t" }] });
+    expect(handlers.size).toBe(0);
+    await expect(wait("never", 20)).rejects.toThrow("搜索超时");
+  });
+
+  it("manages tasks, reads history/settings, updates settings, and opens known outputs", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>(async (method) => {
+      if (method === "settings.get") return { download_dir: "/dl", default_quality: "1080p", secret_ignored: "x" };
+      if (method === "app.getSnapshot") return { tasks: [{ id: "t1", title: "v", status: "completed", file_path: "/dl/v.mp4" }] };
+      if (method === "harness.getRun") return { run_id: "r1", work_dir: "/dl/runs/r1" };
+      return { ok: true };
+    });
+    const openPath = vi.fn(async () => undefined);
+    const tools = createAgentTools(sidecarRequest, { openPath });
+
+    await tools.manage_task.execute!({ action: "pause", taskId: "t1" }, toolOptions);
+    await tools.manage_task.execute!({ action: "clear_finished" }, toolOptions);
+    await expect(tools.manage_task.execute!({ action: "retry" }, toolOptions)).rejects.toThrow("taskId");
+    await tools.list_history.execute!({ limit: 5, query: "AI" }, toolOptions);
+    const settings = await tools.get_settings.execute!({}, toolOptions);
+    expect(settings).toMatchObject({ download_dir: "/dl", default_quality: "1080p" });
+    expect(JSON.stringify(settings)).not.toContain("secret_ignored");
+    await tools.update_settings.execute!({ default_quality: "720p", harness_auto_run: true }, toolOptions);
+    await expect(tools.open_output.execute!({ taskId: "t1" }, toolOptions)).resolves.toEqual({ opened: "/dl/v.mp4", reveal: true });
+    await expect(tools.open_output.execute!({ runId: "r1", reveal: false }, toolOptions)).resolves.toEqual({ opened: "/dl/runs/r1", reveal: false });
+    expect(openPath.mock.calls).toEqual([["/dl/v.mp4", true], ["/dl/runs/r1", false]]);
+    expect(sidecarRequest.mock.calls.map(([method]) => method)).toEqual([
+      "download.pause",
+      "download.clearFinished",
+      "history.list",
+      "settings.get",
+      "settings.update",
+      "app.getSnapshot",
+      "harness.getRun",
     ]);
   });
 

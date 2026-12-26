@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useChat } from "@ai-sdk/react";
 import {
   DefaultChatTransport,
@@ -15,7 +15,8 @@ import { refreshQueueAfterChange } from "../../lib/refreshQueue";
 import type { TaskSnapshot } from "../../lib/types";
 import { useAppStore } from "../../store/appStore";
 import { presentTask } from "../task/taskPresentation";
-import { Icon } from "../ui/Icon";
+import { BrandMark } from "../ui/BrandMark";
+import { Icon, type IconName } from "../ui/Icon";
 import "../../styles/chat.css";
 
 const PRESETS = [
@@ -23,7 +24,12 @@ const PRESETS = [
   { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   { label: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5" },
 ] as const;
-const QUICK_PROMPTS = ["chat.prompt.processors", "chat.prompt.tasks", "chat.prompt.organize"] as const;
+const QUICK_PROMPTS: ReadonlyArray<{ key: string; icon: IconName }> = [
+  { key: "chat.prompt.tasks", icon: "download" },
+  { key: "chat.prompt.processors", icon: "capture" },
+  { key: "chat.prompt.organize", icon: "folder" },
+];
+const COMPOSER_MAX_HEIGHT = 200;
 const MAX_RESULT_CHARS = 600;
 
 type ToolPart = ToolUIPart | DynamicToolUIPart;
@@ -138,12 +144,17 @@ function ToolCard({ part, locale }: { part: ToolPart; locale: Locale }) {
   return (
     <div className={`agent-chat-tool agent-chat-tool--${tone}`} data-tool={name}>
       <div className="agent-chat-tool__head">
-        <Icon name={tone === "failed" ? "warning" : tone === "done" ? "check" : "settings"} size={14} />
+        <span className="agent-chat-tool__dot" aria-hidden="true" />
         <span className="agent-chat-tool__name">{label}</span>
         <span className="agent-chat-tool__state">{t(download ? "chat.download.added" : `chat.tool.${tone}`, locale)}</span>
       </div>
       {download && <DownloadTasks url={download.url} taskIds={download.taskIds} locale={locale} />}
-      {result && <pre className="agent-chat-tool__result">{result}</pre>}
+      {result && (
+        <details className="agent-chat-tool__details" open={tone === "failed"}>
+          <summary>{t("chat.tool.result", locale)}</summary>
+          <pre className="agent-chat-tool__result">{result}</pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -152,13 +163,16 @@ function MessageBubble({ message, locale }: { message: UIMessage; locale: Locale
   const user = message.role === "user";
   return (
     <article className={`agent-chat-message agent-chat-message--${user ? "user" : "assistant"}`} aria-label={t(user ? "chat.you" : "chat.assistant", locale)}>
-      {message.parts.map((part, index) => {
-        if (part.type === "text") {
-          return part.text ? <div key={index} className="agent-chat-bubble">{part.text}</div> : null;
-        }
-        if (isToolUIPart(part)) return <ToolCard key={part.toolCallId} part={part} locale={locale} />;
-        return null;
-      })}
+      {!user && <span className="agent-chat-avatar"><BrandMark size={22} /></span>}
+      <div className="agent-chat-message__body">
+        {message.parts.map((part, index) => {
+          if (part.type === "text") {
+            return part.text ? <div key={index} className="agent-chat-bubble">{part.text}</div> : null;
+          }
+          if (isToolUIPart(part)) return <ToolCard key={part.toolCallId} part={part} locale={locale} />;
+          return null;
+        })}
+      </div>
     </article>
   );
 }
@@ -243,9 +257,18 @@ export function AgentChatPanel({ active = true, focusSignal = 0 }: { active?: bo
     send(pending.text);
   }, [pending, busy]);
 
+  const empty = messages.length === 0;
+
   useEffect(() => {
     if (active) inputRef.current?.focus();
-  }, [active, focusSignal]);
+  }, [active, focusSignal, empty]);
+
+  useLayoutEffect(() => {
+    const area = inputRef.current;
+    if (!area) return;
+    area.style.height = "auto";
+    area.style.height = `${Math.min(area.scrollHeight, COMPOSER_MAX_HEIGHT)}px`;
+  }, [input, empty]);
 
   const onInputKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -259,89 +282,126 @@ export function AgentChatPanel({ active = true, focusSignal = 0 }: { active?: bo
     clearError();
   };
 
-  return (
-    <section className="agent-chat" aria-label={t("chat.title", locale)}>
-      <header className="agent-chat__bar">
-        <h2>{t("chat.title", locale)}</h2>
-        <span className={`agent-chat__badge${configured ? "" : " agent-chat__badge--empty"}`}>{config?.model || t("chat.noModel", locale)}</span>
-        <div className="agent-chat__bar-actions">
-          <button type="button" className="secondary compact" aria-expanded={configOpen} onClick={() => setConfigOpen((open) => !open)}>
-            <Icon name="settings" size={15} />{t("chat.configToggle", locale)}
+  const configForm = configOpen && (
+    <form className="agent-chat__config" aria-label={t("chat.configTitle", locale)} onSubmit={(event) => void save(event)}>
+      <div className="agent-chat__config-head">
+        <strong>{t("chat.configTitle", locale)}</strong>
+        <button type="button" className="agent-chat__icon-button" aria-label={t("chat.configClose", locale)} onClick={() => setConfigOpen(false)}>
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+      <div className="agent-chat__presets" role="group" aria-label={t("chat.presets", locale)}>
+        <span>{t("chat.presets", locale)}</span>
+        {PRESETS.map((preset) => (
+          <button key={preset.label} type="button" className="secondary compact" aria-pressed={form.baseUrl === preset.baseUrl}
+            onClick={() => setForm((current) => ({ ...current, baseUrl: preset.baseUrl, model: current.model || preset.model }))}>
+            {preset.label}
           </button>
-          <button type="button" className="secondary compact" disabled={!messages.length && !error} onClick={clear}>
-            <Icon name="close" size={15} />{t("chat.clear", locale)}
-          </button>
-        </div>
-      </header>
+        ))}
+      </div>
+      <label>{t("chat.baseUrl", locale)}
+        <input value={form.baseUrl} placeholder="https://api.openai.com/v1" spellCheck={false}
+          onChange={(event) => setForm((current) => ({ ...current, baseUrl: event.target.value }))} />
+      </label>
+      <label>{t("chat.model", locale)}
+        <input value={form.model} placeholder="gpt-4o-mini" spellCheck={false}
+          onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))} />
+      </label>
+      <label>{t("chat.apiKey", locale)}
+        <input type="password" value={form.apiKey} autoComplete="off" spellCheck={false}
+          placeholder={config?.hasApiKey ? t("chat.apiKeySaved", locale) : "sk-…"}
+          onChange={(event) => setForm((current) => ({ ...current, apiKey: event.target.value }))} />
+      </label>
+      <p className="agent-chat__hint">{t("chat.apiKeyHint", locale)}</p>
+      <div className="agent-chat__config-actions">
+        {saveMessage && <span role={saveMessage.ok ? "status" : "alert"} className={saveMessage.ok ? "agent-chat__ok" : "agent-chat__err"}>{saveMessage.text}</span>}
+        <button type="submit" className="primary compact" disabled={saving}>{t(saving ? "chat.saving" : "chat.save", locale)}</button>
+      </div>
+    </form>
+  );
 
-      {configOpen && (
-        <form className="agent-chat__config" aria-label={t("chat.configTitle", locale)} onSubmit={(event) => void save(event)}>
-          <div className="agent-chat__presets" role="group" aria-label={t("chat.presets", locale)}>
-            <span>{t("chat.presets", locale)}</span>
-            {PRESETS.map((preset) => (
-              <button key={preset.label} type="button" className="secondary compact" aria-pressed={form.baseUrl === preset.baseUrl}
-                onClick={() => setForm((current) => ({ ...current, baseUrl: preset.baseUrl, model: current.model || preset.model }))}>
-                {preset.label}
+  const composer = (
+    <form className="agent-chat__composer" onSubmit={(event) => { event.preventDefault(); submit(input); }}>
+      <textarea ref={inputRef} aria-label={t("chat.inputLabel", locale)} placeholder={t("chat.inputPlaceholder", locale)} rows={1}
+        value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKey} />
+      <div className="agent-chat__composer-foot">
+        <button type="button" className={`agent-chat__model${configured ? "" : " agent-chat__model--empty"}`} aria-label={t("chat.configToggle", locale)}
+          aria-expanded={configOpen} title={t("chat.configToggle", locale)} onClick={() => setConfigOpen((open) => !open)}>
+          <span className="agent-chat__model-dot" aria-hidden="true" />
+          <span className="agent-chat__model-name">{config?.model || t("chat.noModel", locale)}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {!empty && (
+          <button type="button" className="agent-chat__ghost" onClick={clear}>
+            <Icon name="plus" size={13} />{t("chat.clear", locale)}
+          </button>
+        )}
+        <span className="agent-chat__keys">{t("chat.keysHint", locale)}</span>
+        {busy ? (
+          <button type="button" className="agent-chat__send agent-chat__send--stop" aria-label={t("chat.stop", locale)} title={t("chat.stop", locale)} onClick={() => void stop()}>
+            <Icon name="stop" size={16} />
+          </button>
+        ) : (
+          <button type="submit" className="agent-chat__send" aria-label={t("chat.send", locale)} title={t("chat.send", locale)} disabled={!input.trim()}>
+            <Icon name="arrow-up" size={17} />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
+  const errorBar = error && (
+    <div className="agent-chat__error" role="alert">
+      <Icon name="warning" size={15} />
+      <span><strong>{t("chat.requestFailed", locale)}</strong>{requestErrorMessage(error)}</span>
+      <button type="button" className="text-button" onClick={clearError}>{t("chat.dismiss", locale)}</button>
+    </div>
+  );
+
+  if (empty) {
+    return (
+      <section className="agent-chat agent-chat--empty" aria-label={t("chat.title", locale)}>
+        <div className="agent-chat__hero">
+          <BrandMark size={52} />
+          <h3>{t("chat.emptyTitle", locale)}</h3>
+          <p>{t("chat.emptyCopy", locale)}</p>
+          {configForm}
+          {errorBar}
+          {composer}
+          {config !== null && !configured && (
+            <p className="agent-chat__hint-line">
+              {t("chat.needConfig", locale)}
+              <button type="button" className="agent-chat__link" onClick={() => setConfigOpen(true)}>{t("chat.setupModel", locale)}</button>
+            </p>
+          )}
+          <div className="agent-chat__prompts">
+            {QUICK_PROMPTS.map(({ key, icon }) => (
+              <button key={key} type="button" className="agent-chat__chip" disabled={busy} onClick={() => submit(t(key, locale))}>
+                <Icon name={icon} size={15} />{t(key, locale)}
               </button>
             ))}
           </div>
-          <label>{t("chat.baseUrl", locale)}
-            <input value={form.baseUrl} placeholder="https://api.openai.com/v1" spellCheck={false}
-              onChange={(event) => setForm((current) => ({ ...current, baseUrl: event.target.value }))} />
-          </label>
-          <label>{t("chat.model", locale)}
-            <input value={form.model} placeholder="gpt-4o-mini" spellCheck={false}
-              onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))} />
-          </label>
-          <label>{t("chat.apiKey", locale)}
-            <input type="password" value={form.apiKey} autoComplete="off" spellCheck={false}
-              placeholder={config?.hasApiKey ? t("chat.apiKeySaved", locale) : "sk-…"}
-              onChange={(event) => setForm((current) => ({ ...current, apiKey: event.target.value }))} />
-          </label>
-          <p className="agent-chat__hint">{t("chat.apiKeyHint", locale)}</p>
-          <div className="agent-chat__config-actions">
-            {saveMessage && <span role={saveMessage.ok ? "status" : "alert"} className={saveMessage.ok ? "agent-chat__ok" : "agent-chat__err"}>{saveMessage.text}</span>}
-            <button type="submit" className="primary compact" disabled={saving}>{t(saving ? "chat.saving" : "chat.save", locale)}</button>
-          </div>
-        </form>
-      )}
-
-      <div className="agent-chat__messages" ref={listRef} aria-live="polite">
-        {messages.length === 0 ? (
-          <div className="agent-chat__empty">
-            <Icon name="chat" size={30} />
-            <h3>{t("chat.emptyTitle", locale)}</h3>
-            <p>{t("chat.emptyCopy", locale)}</p>
-            {config !== null && !configured && <p className="agent-chat__hint-line">{t("chat.needConfig", locale)}</p>}
-            <div className="agent-chat__prompts">
-              {QUICK_PROMPTS.map((key) => (
-                <button key={key} type="button" className="agent-chat__chip" disabled={busy} onClick={() => submit(t(key, locale))}>{t(key, locale)}</button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          messages.map((message) => <MessageBubble key={message.id} message={message} locale={locale} />)
-        )}
-        {status === "submitted" && <p className="agent-chat__thinking">{t("chat.thinking", locale)}</p>}
-      </div>
-
-      {error && (
-        <div className="agent-chat__error" role="alert">
-          <Icon name="warning" size={15} />
-          <span><strong>{t("chat.requestFailed", locale)}</strong>{requestErrorMessage(error)}</span>
-          <button type="button" className="text-button" onClick={clearError}>{t("chat.dismiss", locale)}</button>
         </div>
-      )}
+      </section>
+    );
+  }
 
-      <form className="agent-chat__composer" onSubmit={(event) => { event.preventDefault(); submit(input); }}>
-        <textarea ref={inputRef} aria-label={t("chat.inputLabel", locale)} placeholder={t("chat.inputPlaceholder", locale)} rows={2}
-          value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKey} />
-        {busy ? (
-          <button type="button" className="secondary" onClick={() => void stop()}><Icon name="pause" size={15} />{t("chat.stop", locale)}</button>
-        ) : (
-          <button type="submit" className="primary" disabled={!input.trim()}>{t("chat.send", locale)}</button>
+  return (
+    <section className="agent-chat" aria-label={t("chat.title", locale)}>
+      <div className="agent-chat__messages" ref={listRef} aria-live="polite">
+        {messages.map((message) => <MessageBubble key={message.id} message={message} locale={locale} />)}
+        {status === "submitted" && (
+          <div className="agent-chat__thinking" role="status" aria-label={t("chat.thinking", locale)}>
+            <span className="agent-chat-avatar"><BrandMark size={22} /></span>
+            <span className="agent-chat__dots" aria-hidden="true"><i /><i /><i /></span>
+          </div>
         )}
-      </form>
+      </div>
+      <div className="agent-chat__dock">
+        {configForm}
+        {errorBar}
+        {composer}
+      </div>
     </section>
   );
 }
