@@ -47,6 +47,7 @@ beforeEach(() => {
       return () => undefined;
     }),
     onHighlightTask: vi.fn(() => () => undefined),
+    onAgentInbound: vi.fn(() => () => undefined),
     onExternalEnqueue: vi.fn((handler: (payload: ExternalEnqueuePayload) => void) => {
       enqueue = handler;
       return () => undefined;
@@ -56,6 +57,7 @@ beforeEach(() => {
       getConfig: vi.fn().mockResolvedValue({ baseUrl: "", model: "", hasApiKey: false }),
       saveConfig: vi.fn(),
       getEndpoint: vi.fn().mockResolvedValue({ url: "http://127.0.0.1:43210/api/chat", token: "a".repeat(64) }),
+      takeInbound: vi.fn().mockResolvedValue([]),
     },
   } satisfies Partial<DesktopApi>) as unknown as DesktopApi;
 });

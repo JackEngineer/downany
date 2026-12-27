@@ -13,6 +13,7 @@ import yt_dlp
 from src.core.dailymotion_public import dailymotion_id, resolve_public_dailymotion
 from src.core.download_task import VideoInfo
 from src.core.douyin_public import public_douyin_id, resolve_public_douyin, PublicDouyinUnavailable
+from src.core.kuaishou_public import public_kuaishou_id, resolve_public_kuaishou
 from src.core.error_codes import OutputVerificationFailed
 from src.core.http_headers import DEFAULT_HTTP_HEADERS
 from src.core.output_contract import OutputPlan, SubtitleMode
@@ -341,10 +342,10 @@ def _merge_fallback_info(info: object, fallback: VideoInfo) -> object:
         merged["duration"] = int(fallback.duration)
     if fallback.platform.value != "unknown":
         merged["extractor"] = fallback.platform.value
-    source_id = extract_tweet_id(fallback.url) or public_douyin_id(fallback.url) or dailymotion_id(fallback.url)
+    source_id = extract_tweet_id(fallback.url) or public_douyin_id(fallback.url) or dailymotion_id(fallback.url) or public_kuaishou_id(fallback.url)
     if source_id:
         merged["id"] = source_id
-    if public_douyin_id(fallback.url) or dailymotion_id(fallback.url):
+    if public_douyin_id(fallback.url) or dailymotion_id(fallback.url) or public_kuaishou_id(fallback.url):
         merged["direct"] = False
         merged["webpage_url"] = fallback.url
     return merged
@@ -583,6 +584,7 @@ class Downloader:
         """Download into staging and return only postprocessed output facts."""
         cookie_path: Optional[str] = None
         public_dm = bool(dailymotion_id(url))
+        public_ks = bool(public_kuaishou_id(url))
         try:
             staging = _resolved_staging_directory(staging_dir)
             preexisting_files = _existing_stage_files(staging)
@@ -597,13 +599,20 @@ class Downloader:
                     ydl_options.update(retries=0, fragment_retries=0, extractor_retries=0, socket_timeout=10)
                 ydl_options["postprocessors"] = [p for p in ydl_options.get("postprocessors", []) if p.get("key") not in ("FFmpegMetadata", "EmbedThumbnail")]
                 logger.info("开始下载公开媒体（不使用登录凭证）" if public_dm else "开始下载内置会话解析的媒体（无登录凭证）")
+            elif public_ks:
+                ydl_options["logger"] = _YtDlpQuietLogger(suppress=True)
+                ydl_options["http_headers"] = dict(DEFAULT_HTTP_HEADERS)
+                for key in ("cookiefile", "cookiesfrombrowser", "username", "password", "videopassword"):
+                    ydl_options.pop(key, None)
+                ydl_options.update(cachedir=False, writeinfojson=False)
+                logger.info("开始下载公开媒体（不使用登录凭证）")
             else:
                 logger.info("开始下载: %s", url)
             self.last_filename = ""
             self.last_info = None
             self.last_ydl_info = None
             self._observed_transfer = False
-            if not ephemeral_source_url and not public_dm:
+            if not ephemeral_source_url and not public_dm and not public_ks:
                 cookie_path = apply_cookiefile_from_headers(ydl_options, url)
 
             try:
@@ -613,6 +622,13 @@ class Downloader:
                 if public_dm:
                     info, media = resolve_public_dailymotion(url, proxy=ydl_options.get("proxy"))
                     self.last_info = info
+                    result = self._download_with_ydl(media, ydl_options, plan, staging, preexisting_files,
+                                                     source_url=url, metadata_fallback=info)
+                elif public_ks and not ephemeral_source_url:
+                    info, media = resolve_public_kuaishou(url, proxy=ydl_options.get("proxy"))
+                    self.last_info = info
+                    ydl_options["http_headers"]["Referer"] = "https://www.kuaishou.com/"
+                    ydl_options["format"] = "best"
                     result = self._download_with_ydl(media, ydl_options, plan, staging, preexisting_files,
                                                      source_url=url, metadata_fallback=info)
                 elif public_source:

@@ -10,9 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_CHAT_MAX_STEPS,
   AgentChatService,
+  buildSystemPrompt,
   createAgentTools,
   createSearchWaiter,
   extractUrls,
+  linkRequest,
   summarizeTasks,
   type SecretCodec,
   type SidecarRequest,
@@ -69,6 +71,11 @@ describe("extractUrls", () => {
     ["看看 https://youtu.be/a，还有http://example.com/v?id=1。", ["https://youtu.be/a", "http://example.com/v?id=1"]],
     ["(https://example.com/x) https://example.com/x", ["https://example.com/x"]],
     ["ftp://example.com/a www.example.com 没有链接", []],
+    [
+      "https://download.samplelib.com/mp4/sample-10s.mp4https://download.samplelib.com/mp4/sample-15s.mp4",
+      ["https://download.samplelib.com/mp4/sample-10s.mp4", "https://download.samplelib.com/mp4/sample-15s.mp4"],
+    ],
+    ["https://example.com/watch?url=https://cdn.example.com/v.mp4", ["https://example.com/watch?url=https://cdn.example.com/v.mp4"]],
   ])("extracts %j", (input, expected) => {
     expect(extractUrls(input)).toEqual(expected);
   });
@@ -166,7 +173,7 @@ describe("agent chat loopback endpoint", () => {
   it("downloads links in a worded message when no model is configured", async () => {
     const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ taskIds: ["t1"] });
     const body = await (await post(create(sidecarRequest), "帮我下载这个 https://youtu.be/a 要 720p")).text();
-    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", { urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }] });
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", { urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], expand_playlists: false, login_mode: "auto" });
     expect(body).toContain("已开始下载 1 个链接");
     expect(body).toContain("模型配置");
   });
@@ -198,6 +205,45 @@ describe("agent chat loopback endpoint", () => {
     expect(createModel).toHaveBeenCalledOnce();
     expect(body).toContain("要用哪个画质？");
     expect(sidecarRequest).not.toHaveBeenCalled();
+  });
+
+  it("downloads with the option line and asks before expanding a playlist", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>(async (method) => {
+      if (method === "download.parseUrls") return { parseId: "p1" };
+      return { taskIds: ["t1"] };
+    });
+    const handlers = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
+    const chat = create(sidecarRequest, {
+      onSidecarEvent: (handler) => {
+        handlers.add(handler);
+        return () => { handlers.delete(handler); };
+      },
+    });
+    const optionBody = await (await post(chat, "https://youtu.be/a\n下载选项：画质 720p，仅音频")).text();
+    expect(optionBody).toContain("已开始下载 1 个链接");
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
+      urls: ["https://youtu.be/a"],
+      items: [{ url: "https://youtu.be/a" }],
+      expand_playlists: false,
+      login_mode: "auto",
+      task_options: { quality: "720p", postprocessing: "mp3" },
+    });
+
+    const pending = post(chat, "https://www.youtube.com/playlist?list=PL1");
+    await vi.waitFor(() => expect(sidecarRequest).toHaveBeenCalledWith("download.parseUrls", { urls: ["https://www.youtube.com/playlist?list=PL1"], allow_playlist: true, login_mode: "auto" }));
+    for (const handler of [...handlers]) {
+      handler({ event: "download.parseResult", payload: {
+        parseId: "p1", ok: true, playlist: { title: "旅行合集" },
+        entries: [
+          { index: "1", title: "第一集", url: "https://youtu.be/one", available: "1" },
+          { index: "2", title: "第二集", url: "https://youtu.be/two", available: "1" },
+        ],
+      } });
+    }
+    const playlistBody = await (await pending).text();
+    expect(playlistBody).toContain("请在下方选择要下载的条目");
+    expect(playlistBody).toContain("旅行合集");
+    expect(sidecarRequest.mock.calls.filter(([method]) => method === "download.createTasks")).toHaveLength(1);
   });
 
   it("skips the model for links-only messages even when a model is configured", async () => {
@@ -244,7 +290,7 @@ describe("agent chat loopback endpoint", () => {
     expect(sidecarRequest).toHaveBeenCalledWith("app.getSnapshot", {});
     expect(createModel).toHaveBeenCalledWith({ baseUrl: "https://api.example.com/v1", model: "gpt-test", apiKey: SECRET });
     expect(model.doStreamCalls).toHaveLength(2);
-    expect(AGENT_CHAT_MAX_STEPS).toBe(6);
+    expect(AGENT_CHAT_MAX_STEPS).toBe(12);
   });
 
   it("refuses new endpoints after close", async () => {
@@ -269,9 +315,11 @@ describe("agent tools", () => {
       "list_tasks",
       "manage_task",
       "open_output",
+      "read_post_process_text",
       "run_post_process",
       "search_videos",
       "update_settings",
+      "wait_for_downloads",
     ]);
     await tools.list_processors.execute!({}, toolOptions);
     sidecarRequest.mockResolvedValueOnce({ taskIds: ["t1", "t2", 3] });
@@ -284,8 +332,8 @@ describe("agent tools", () => {
     await tools.cancel_post_process.execute!({ runId: "r1" }, toolOptions);
     expect(sidecarRequest.mock.calls).toEqual([
       ["harness.listProcessors", {}],
-      ["download.createTasks", { urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], task_options: { quality: "720p", postprocessing: "mp3", download_subtitles: true } }],
-      ["download.createTasks", { urls: ["https://youtu.be/b"], items: [{ url: "https://youtu.be/b" }] }],
+      ["download.createTasks", { urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], expand_playlists: false, login_mode: "auto", task_options: { quality: "720p", postprocessing: "mp3", download_subtitles: true } }],
+      ["download.createTasks", { urls: ["https://youtu.be/b"], items: [{ url: "https://youtu.be/b" }], expand_playlists: false, login_mode: "auto" }],
       ["harness.run", { taskId: "t1", steps: [{ name: "extract_audio" }] }],
       ["harness.getRun", { runId: "r1" }],
       ["harness.listRuns", { taskId: "t1", limit: 5 }],
@@ -376,7 +424,7 @@ describe("agent tools", () => {
 
   it("manages tasks, reads history/settings, updates settings, and opens known outputs", async () => {
     const sidecarRequest = vi.fn<SidecarRequest>(async (method) => {
-      if (method === "settings.get") return { download_dir: "/dl", default_quality: "1080p", secret_ignored: "x" };
+      if (method === "settings.get") return { download_dir: "/dl", default_quality: "1080p", cookies_from_browser: "", secret_ignored: "x", cookiefile: "/secret/cookies.txt" };
       if (method === "app.getSnapshot") return { tasks: [{ id: "t1", title: "v", status: "completed", file_path: "/dl/v.mp4" }] };
       if (method === "harness.getRun") return { run_id: "r1", work_dir: "/dl/runs/r1" };
       return { ok: true };
@@ -389,9 +437,10 @@ describe("agent tools", () => {
     await expect(tools.manage_task.execute!({ action: "retry" }, toolOptions)).rejects.toThrow("taskId");
     await tools.list_history.execute!({ limit: 5, query: "AI" }, toolOptions);
     const settings = await tools.get_settings.execute!({}, toolOptions);
-    expect(settings).toMatchObject({ download_dir: "/dl", default_quality: "1080p" });
+    expect(settings).toMatchObject({ download_dir: "/dl", default_quality: "1080p", cookies_from_browser: "" });
     expect(JSON.stringify(settings)).not.toContain("secret_ignored");
-    await tools.update_settings.execute!({ default_quality: "720p", harness_auto_run: true }, toolOptions);
+    expect(JSON.stringify(settings)).not.toContain("cookiefile");
+    await tools.update_settings.execute!({ default_quality: "720p", harness_auto_run: true, cookies_from_browser: "chrome" }, toolOptions);
     await expect(tools.open_output.execute!({ taskId: "t1" }, toolOptions)).resolves.toEqual({ opened: "/dl/v.mp4", reveal: true });
     await expect(tools.open_output.execute!({ runId: "r1", reveal: false }, toolOptions)).resolves.toEqual({ opened: "/dl/runs/r1", reveal: false });
     expect(openPath.mock.calls).toEqual([["/dl/v.mp4", true], ["/dl/runs/r1", false]]);
@@ -406,6 +455,78 @@ describe("agent tools", () => {
     ]);
   });
 
+  it("treats a generated option line as a links-only download request", () => {
+    expect(linkRequest("https://youtu.be/a\n下载选项：画质 1080p，仅音频，字幕")).toEqual({
+      urls: ["https://youtu.be/a"],
+      options: { quality: "1080p", audio_only: true, download_subtitles: true },
+    });
+    expect(linkRequest("只要音频 https://youtu.be/a")).toBeNull();
+  });
+
+  it("starts a Douyin link with the same auto login mode as the add flow", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ taskIds: ["t-dy"] });
+    const body = await (await post(create(sidecarRequest), "https://www.douyin.com/video/7663374925163465990")).text();
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
+      urls: ["https://www.douyin.com/video/7663374925163465990"],
+      items: [{ url: "https://www.douyin.com/video/7663374925163465990" }],
+      expand_playlists: false,
+      login_mode: "auto",
+    });
+    expect(body).toContain("已开始下载 1 个链接");
+  });
+
+  it("returns playlist entries instead of creating every task", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ parseId: "p1" });
+    const tools = createAgentTools(sidecarRequest, {
+      waitForParseResult: async () => ({
+        ok: true,
+        playlist: { title: "旅行合集" },
+        entries: [
+          { index: "1", title: "第一集", url: "https://youtu.be/one", available: "1" },
+          { index: "2", title: "第二集", url: "https://youtu.be/two", available: "0" },
+        ],
+      }),
+    });
+    await expect(tools.download_video.execute!({ url: "https://www.youtube.com/playlist?list=PL1" }, toolOptions)).resolves.toEqual({
+      kind: "playlist",
+      url: "https://www.youtube.com/playlist?list=PL1",
+      title: "旅行合集",
+      entries: [
+        { index: 1, title: "第一集", url: "https://youtu.be/one", available: true },
+        { index: 2, title: "第二集", url: "https://youtu.be/two", available: false },
+      ],
+    });
+    expect(sidecarRequest).toHaveBeenCalledWith("download.parseUrls", { urls: ["https://www.youtube.com/playlist?list=PL1"], allow_playlist: true, login_mode: "auto" });
+  });
+
+  it("reads transcript text only from the run directory", async () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "downany-run-"));
+    const transcript = path.join(runDir, "speech.txt");
+    fs.writeFileSync(transcript, "你好世界");
+    const outside = path.join(os.tmpdir(), `downany-outside-${Date.now()}.txt`);
+    fs.writeFileSync(outside, "secret");
+    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({
+      work_dir: runDir,
+      step_results: [{ produced: [{ kind: "transcript", path: transcript }] }],
+    });
+    const tools = createAgentTools(sidecarRequest);
+    await expect(tools.read_post_process_text.execute!({ runId: "r1", kind: "transcript" }, toolOptions))
+      .resolves.toMatchObject({ text: "你好世界", truncated: false, totalChars: 4 });
+    sidecarRequest.mockResolvedValueOnce({
+      work_dir: runDir,
+      step_results: [{ produced: [{ kind: "transcript", path: outside }] }],
+    });
+    await expect(tools.read_post_process_text.execute!({ runId: "r1", kind: "transcript" }, toolOptions))
+      .rejects.toThrow("还没有转写");
+    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(outside, { force: true });
+  });
+
+  it("appends the skill body to the system prompt", () => {
+    expect(buildSystemPrompt("---\nname: video-download\n---\n\n频道优先。")).toContain("频道优先。");
+    expect(buildSystemPrompt("---\nname: video-download\n---\n\n频道优先。")).not.toContain("name: video-download");
+  });
+
   it("lists at most 30 recent tasks with only concise fields", () => {
     const tasks = Array.from({ length: 40 }, (_, i) => ({
       id: `t${i}`, title: `任务${i}`, status: "completed", platform: "youtube", file_path: `/v/${i}.mp4`,
@@ -413,7 +534,28 @@ describe("agent tools", () => {
     }));
     const listed = summarizeTasks({ tasks });
     expect(listed).toHaveLength(30);
-    expect(listed[0]).toEqual({ id: "t39", title: "任务39", status: "completed", platform: "youtube", file_path: "/v/39.mp4" });
+    expect(listed[0]).toEqual({ id: "t39", title: "任务39", status: "completed", platform: "youtube", file_path: "/v/39.mp4", error_code: "" });
     expect(JSON.stringify(listed)).not.toContain("token");
+  });
+
+  it("includes the failure code so the assistant can retry from chat", () => {
+    expect(summarizeTasks({
+      tasks: [{ id: "t1", title: "v", status: "failed", platform: "youtube", file_path: "", error_code: "need_login", created_at: "2026-01-01T00:00:00.000Z" }],
+    })).toEqual([{ id: "t1", title: "v", status: "failed", platform: "youtube", file_path: "", error_code: "need_login" }]);
+  });
+
+  it("waits until watched downloads leave the active statuses", async () => {
+    const sidecarRequest = vi.fn<SidecarRequest>()
+      .mockResolvedValueOnce({
+        tasks: [{ id: "t1", title: "v", status: "downloading", platform: "samplelib", file_path: "", created_at: "2026-01-01T00:00:00.000Z" }],
+      })
+      .mockResolvedValueOnce({
+        tasks: [{ id: "t1", title: "v", status: "completed", platform: "samplelib", file_path: "/dl/v.mp4", created_at: "2026-01-01T00:00:00.000Z" }],
+      });
+    const tools = createAgentTools(sidecarRequest);
+    await expect(tools.wait_for_downloads.execute!({ taskIds: ["t1"], timeoutSec: 2 }, toolOptions)).resolves.toEqual({
+      timedOut: false,
+      tasks: [{ id: "t1", title: "v", status: "completed", platform: "samplelib", file_path: "/dl/v.mp4", error_code: "" }],
+    });
   });
 });

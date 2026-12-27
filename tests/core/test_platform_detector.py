@@ -59,6 +59,19 @@ def test_xiaohongshu_page_cdn_and_title():
     )
 
 
+def test_kuaishou_page_and_cdn():
+    assert (
+        PlatformDetector.detect(
+            "https://www.kuaishou.com/short-video/3xgkyyaubzycwyy"
+        )
+        == Platform.KUAISHOU
+    )
+    assert (
+        PlatformDetector.detect("https://tymov2.a.kwimgs.com/public-media.mp4")
+        == Platform.KUAISHOU
+    )
+
+
 def test_normalize_thumbnail_upgrades_http():
     assert (
         normalize_thumbnail_url("http://i0.hdslb.com/bfs/archive/abc.jpg")

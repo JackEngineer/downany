@@ -87,6 +87,86 @@ function downloadOutput(part: ToolPart): { url: string; taskIds: string[] } | nu
   return taskIds.length ? { url: typeof output.url === "string" ? output.url : "", taskIds } : null;
 }
 
+type PlaylistEntry = { index: number; title: string; url: string; available: boolean };
+
+function playlistOutput(part: ToolPart): { title: string; entries: PlaylistEntry[] } | null {
+  if (getToolName(part) !== "download_video" || part.state !== "output-available") return null;
+  const output = part.output as { kind?: unknown; title?: unknown; entries?: unknown } | null;
+  if (output?.kind !== "playlist" || !Array.isArray(output.entries)) return null;
+  const entries = output.entries.flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const entry = item as { index?: unknown; title?: unknown; url?: unknown; available?: unknown };
+    if (typeof entry.url !== "string" || !entry.url) return [];
+    return [{
+      index: typeof entry.index === "number" ? entry.index : index + 1,
+      title: typeof entry.title === "string" && entry.title ? entry.title : entry.url,
+      url: entry.url,
+      available: entry.available !== false,
+    }];
+  });
+  return entries.length ? { title: typeof output.title === "string" ? output.title : "", entries } : null;
+}
+
+function PlaylistPicker({ title, entries, locale }: { title: string; entries: PlaylistEntry[]; locale: Locale }) {
+  const [selected, setSelected] = useState(() => new Set(entries.filter((entry) => entry.available).map((entry) => entry.url)));
+  const [taskIds, setTaskIds] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const toggle = (url: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(url)) next.delete(url);
+      else next.add(url);
+      return next;
+    });
+  };
+  const download = async () => {
+    const chosen = entries.filter((entry) => selected.has(entry.url) && entry.available);
+    if (!chosen.length || busy) return;
+    setBusy(true);
+    try {
+      const groupId = `g-${Date.now()}`;
+      const created = await window.api.request("download.createTasks", {
+        urls: chosen.map((entry) => entry.url),
+        expand_playlists: false,
+        login_mode: "auto",
+        items: chosen.map((entry) => ({
+          url: entry.url,
+          title: entry.title,
+          group_id: groupId,
+          group_title: title,
+          playlist_index: entry.index,
+        })),
+      }) as { taskIds?: unknown };
+      const ids = Array.isArray(created?.taskIds) ? created.taskIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
+      setTaskIds(ids);
+      await refreshQueueAfterChange();
+    } catch {
+      useAppStore.getState().pushToast({ kind: "error", title: t("add.failed", locale) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (taskIds.length) return <DownloadTasks url="" taskIds={taskIds} locale={locale} />;
+  return (
+    <div className="agent-chat-playlist">
+      <p className="agent-chat-playlist__title">{title || t("chat.playlist.title", locale)}</p>
+      <ul>
+        {entries.map((entry) => (
+          <li key={`${entry.index}-${entry.url}`}>
+            <label>
+              <input type="checkbox" checked={selected.has(entry.url)} disabled={!entry.available || busy} onChange={() => toggle(entry.url)} />
+              <span>{entry.index}. {entry.title}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="primary compact" disabled={!selected.size || busy} onClick={() => void download()}>
+        {t("chat.playlist.download", locale)}
+      </button>
+    </div>
+  );
+}
+
 function DownloadTaskLine({ id, task, url, locale }: { id: string; task: TaskSnapshot | undefined; url: string; locale: Locale }) {
   if (!task) {
     return (
@@ -140,14 +220,16 @@ function ToolCard({ part, locale }: { part: ToolPart; locale: Locale }) {
   const label = t(key, locale) === key ? name : t(key, locale);
   const tone = toolTone(part);
   const download = downloadOutput(part);
-  const result = download ? "" : compactResult(part);
+  const playlist = playlistOutput(part);
+  const result = download || playlist ? "" : compactResult(part);
   return (
     <div className={`agent-chat-tool agent-chat-tool--${tone}`} data-tool={name}>
       <div className="agent-chat-tool__head">
         <span className="agent-chat-tool__dot" aria-hidden="true" />
         <span className="agent-chat-tool__name">{label}</span>
-        <span className="agent-chat-tool__state">{t(download ? "chat.download.added" : `chat.tool.${tone}`, locale)}</span>
+        <span className="agent-chat-tool__state">{t(playlist ? "chat.playlist.pick" : download ? "chat.download.added" : `chat.tool.${tone}`, locale)}</span>
       </div>
+      {playlist && <PlaylistPicker title={playlist.title} entries={playlist.entries} locale={locale} />}
       {download && <DownloadTasks url={download.url} taskIds={download.taskIds} locale={locale} />}
       {result && (
         <details className="agent-chat-tool__details" open={tone === "failed"}>

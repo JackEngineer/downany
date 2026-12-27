@@ -7,7 +7,7 @@ import { useAppStore } from "../../store/appStore";
 import { taskFixture } from "../../test/taskFixture";
 import { AgentChatPanel } from "./AgentChatPanel";
 
-const getConfig = vi.fn(), saveConfig = vi.fn(), getEndpoint = vi.fn(), fetchMock = vi.fn(), showItemInFolder = vi.fn();
+const getConfig = vi.fn(), saveConfig = vi.fn(), getEndpoint = vi.fn(), fetchMock = vi.fn(), showItemInFolder = vi.fn(), request = vi.fn();
 
 function sse(chunks: unknown[]): Response {
   const body = [...chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`), "data: [DONE]\n\n"].join("");
@@ -23,7 +23,8 @@ beforeEach(() => {
   fetchMock.mockReset();
   showItemInFolder.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("fetch", fetchMock);
-  window.api = { chat: { getConfig, saveConfig, getEndpoint }, showItemInFolder } as unknown as DesktopApi;
+  request.mockReset().mockResolvedValue({ taskIds: ["t9"] });
+  window.api = { chat: { getConfig, saveConfig, getEndpoint }, showItemInFolder, request } as unknown as DesktopApi;
   useAppStore.setState({ tasks: [], pendingAgentMessage: null, toasts: [] });
 });
 
@@ -63,6 +64,32 @@ describe("AgentChatPanel", () => {
     expect(body.messages.at(-1).parts[0]).toEqual({ type: "text", text: "https://youtu.be/a" });
     expect(useAppStore.getState().pendingAgentMessage).toBeNull();
     expect(screen.getByRole("textbox", { name: "给助手发消息" })).toHaveValue("草稿");
+  });
+
+  it("lets the user pick playlist items before any download starts", async () => {
+    fetchMock.mockResolvedValue(sse([
+      { type: "start" },
+      { type: "start-step" },
+      { type: "tool-input-available", toolCallId: "c1", toolName: "download_video", input: { url: "https://www.youtube.com/playlist?list=PL1" } },
+      { type: "tool-output-available", toolCallId: "c1", output: { kind: "playlist", url: "https://www.youtube.com/playlist?list=PL1", title: "旅行合集", entries: [
+        { index: 1, title: "第一集", url: "https://youtu.be/one", available: true },
+        { index: 2, title: "第二集", url: "https://youtu.be/two", available: true },
+      ] } },
+      { type: "finish-step" },
+      { type: "finish" },
+    ]));
+    render(<AgentChatPanel />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "给助手发消息" }), { target: { value: "https://www.youtube.com/playlist?list=PL1" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(await screen.findByText("旅行合集")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /第二集/ }));
+    fireEvent.click(screen.getByRole("button", { name: "下载所选" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("download.createTasks", expect.objectContaining({
+      urls: ["https://youtu.be/one"],
+      expand_playlists: false,
+      login_mode: "auto",
+    })));
   });
 
   it("shows live status for tasks started by the download tool", async () => {

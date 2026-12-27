@@ -92,6 +92,17 @@ export function Shell() {
   }, []);
 
   useEffect(() => {
+    const deliver = (text: string) => {
+      if (text) useAppStore.getState().sendToAgent(text);
+    };
+    const off = window.api.onAgentInbound?.(deliver) ?? (() => undefined);
+    void window.api.chat.takeInbound?.().then((messages) => {
+      for (const text of messages) deliver(text);
+    }).catch(() => undefined);
+    return off;
+  }, []);
+
+  useEffect(() => {
     const pushToast = useAppStore.getState().pushToast;
     return window.api.onExternalEnqueue((payload) => {
       if (payload.error) {

@@ -82,7 +82,9 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     )),
     # 抖音提取器未得到可用详情时抛出此句，不能据此断言未登录或凭证过期。
     (SITE_RESPONSE_UNAVAILABLE, re.compile(
-        r"\bFresh cookies \(not necessarily logged in\) are needed\b", re.I,
+        r"\bFresh cookies \(not necessarily logged in\) are needed\b|"
+        r"\[XiaoHongShu\].*No video formats found",
+        re.I,
     )),
     # members.?only 优先归 need_login（可导入 Cookie），早于 private
     (NEED_LOGIN, re.compile(

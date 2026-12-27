@@ -54,6 +54,11 @@
 .agent-chat-download--success .agent-chat-download__state { color: var(--green); }
 .agent-chat-download--danger .agent-chat-download__state { color: var(--red); }
 .agent-chat-download__reveal { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; }
+.agent-chat-playlist { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.agent-chat-playlist__title { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+.agent-chat-playlist ul { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.agent-chat-playlist label { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--app-bg); color: var(--text); font-size: 13px; }
+.agent-chat-playlist button { align-self: flex-start; }
 
 .agent-chat__thinking { display: flex; align-items: center; gap: 12px; }
 .agent-chat__dots { display: inline-flex; gap: 5px; }

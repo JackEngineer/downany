@@ -47,6 +47,7 @@ const api = {
     getEndpoint: (): Promise<AgentChatEndpoint> => ipcRenderer.invoke("chat:getEndpoint"),
     getConfig: (): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:getConfig"),
     saveConfig: (input: AgentChatConfigInput): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:saveConfig", input),
+    takeInbound: (): Promise<string[]> => ipcRenderer.invoke("chat:takeInbound"),
   },
   request(method: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     return ipcRenderer.invoke("sidecar:request", method, payload);
@@ -158,6 +159,11 @@ const api = {
       handler(result);
     ipcRenderer.on("app:migration", listener);
     return () => ipcRenderer.removeListener("app:migration", listener);
+  },
+  onAgentInbound(handler: (text: string) => void): () => void {
+    const listener = (_: Electron.IpcRendererEvent, text: string) => handler(text);
+    ipcRenderer.on("app:agentInbound", listener);
+    return () => ipcRenderer.removeListener("app:agentInbound", listener);
   },
   onExternalEnqueue(handler: (payload: ExternalEnqueuePayload) => void): () => void {
     const listener = (_: Electron.IpcRendererEvent, payload: ExternalEnqueuePayload) =>

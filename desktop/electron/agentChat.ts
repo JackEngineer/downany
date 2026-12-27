@@ -25,26 +25,37 @@ export type { AgentChatConfig, AgentChatConfigInput, AgentChatEndpoint } from ".
 
 export const AGENT_CHAT_HOST = "127.0.0.1";
 export const AGENT_CHAT_PATH = "/api/chat";
-export const AGENT_CHAT_MAX_STEPS = 6;
+export const AGENT_CHAT_MAX_STEPS = 12;
 const CONFIG_FILE = "agent-chat.json";
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_LISTED_TASKS = 30;
 export const MAX_CHAT_URLS = 20;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`，。！？；：、（）【】《》「」]+/gi;
+const EMBEDDED_URL_START = /https?:\/\//gi;
+const ACTIVE_TASK_STATUSES = new Set(["pending", "downloading"]);
+const COOKIE_BROWSERS = ["chrome", "safari", "firefox", "edge"] as const;
 const TRAILING_URL_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 const FILLER_PATTERN = /[\s\p{P}\p{S}]+/gu;
 const NEED_MODEL_TEXT = "直接粘贴视频链接即可开始下载。查看任务、后处理等其他操作需要先在“模型配置”中填写服务地址和模型名称。";
 export const SEARCH_TIMEOUT_MS = 30_000;
+export const PARSE_TIMEOUT_MS = 30_000;
 const SEARCH_RESULT_EVENT = "search.result";
+const PARSE_RESULT_EVENT = "download.parseResult";
+const OPTION_LINE = /^下载选项：(.+)$/;
+const READ_TEXT_LIMIT = 8_000;
+const READ_TEXT_MAX = 20_000;
 
 export type SidecarRequest = (method: string, payload: Record<string, unknown>) => Promise<unknown>;
 export type SidecarEvent = { event: string; payload: Record<string, unknown> };
 export type SubscribeSidecarEvents = (handler: (event: SidecarEvent) => void) => () => void;
 export type WaitForSearchResult = (searchId: string, timeoutMs: number, signal?: AbortSignal) => Promise<unknown>;
+export type WaitForParseResult = (parseId: string, timeoutMs: number, signal?: AbortSignal) => Promise<unknown>;
 export type OpenOutputPath = (target: string, reveal: boolean) => Promise<void>;
 export type AgentToolsOptions = {
   waitForSearchResult?: WaitForSearchResult;
+  waitForParseResult?: WaitForParseResult;
   searchTimeoutMs?: number;
+  parseTimeoutMs?: number;
   openPath?: OpenOutputPath;
 };
 
@@ -68,9 +79,20 @@ export const AGENT_SYSTEM_PROMPT = [
   "只通过提供的工具操作，不要编造链接、任务编号或结果；需要任务编号时先查询任务列表。回答简洁，默认使用用户的语言。",
   "找视频：泛搜索混有广告和旧内容，优先把频道名或 @handle 写进查询，“最新”类需求加时间短语（如 AI news this week）；标注“首映 / Premieres”的还没上传、直播与 Shorts 单独说明。",
   "先列候选（标题、频道、时长、链接）让用户挑；只有用户明确要求下载或选定后才调用 download_video。",
-  "要转写、总结、章节或金句：先下载时带字幕，或下载完成后运行语音转文字，再生成简报；转写很长（约 5 万字以上）时分块总结后合并，时间戳与引文须来自转写。",
-  "You are the Downany download assistant and primary interface. Use the provided tools to search, download, control tasks, inspect history, view or update settings, run post-processing, and open outputs. Prefer channel-first, time-aware searches; show candidates and download only when asked. Never invent links or task IDs; reply concisely in the user's language.",
+  "播放列表或合集链接会先返回条目。把条目标给用户挑，等用户选定后再下载所选链接。",
+  "下载是异步的。用户要结果时调用 wait_for_downloads，再根据任务状态说明完成或失败原因。失败且 error_code 为 network 时可重试；need_login 时先查看 cookies_from_browser，用户同意后再改设置并重试。不要在用户未同意时读取浏览器登录状态。",
+  "要转写、总结、章节或金句：先下载时带字幕，或下载完成后运行语音转文字，再用 read_post_process_text 读取转写或简报；转写很长时分段读取后合并，时间戳与引文须来自转写。",
+  "You are the Downany download assistant and primary interface. Use the provided tools to search, download, wait for completion, control tasks, inspect history, view or update settings, run post-processing, and open outputs. Prefer channel-first, time-aware searches; show candidates and download only when asked. Playlist links return entries first. Retry network failures. Use browser cookies only after the user agrees. Never invent links or task IDs; reply concisely in the user's language.",
 ].join("\n");
+
+export function skillBody(markdown: string): string {
+  return markdown.replace(/^---[\s\S]*?---\s*/, "").trim();
+}
+
+export function buildSystemPrompt(skillText = ""): string {
+  const skill = skillBody(skillText);
+  return skill ? `${AGENT_SYSTEM_PROMPT}\n\n${skill}` : AGENT_SYSTEM_PROMPT;
+}
 
 const qualitySchema = z.enum(["best", "1080p", "720p", "480p", "360p"]);
 
@@ -81,15 +103,23 @@ type SnapshotTask = {
   platform?: unknown;
   file_path?: unknown;
   created_at?: unknown;
+  error_code?: unknown;
+};
+
+export type TaskSummary = {
+  id: string;
+  title: string;
+  status: string;
+  platform: string;
+  file_path: string;
+  error_code: string;
 };
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function summarizeTasks(snapshot: unknown): Array<{
-  id: string; title: string; status: string; platform: string; file_path: string;
-}> {
+export function summarizeTasks(snapshot: unknown): TaskSummary[] {
   const tasks = (snapshot as { tasks?: unknown } | null)?.tasks;
   if (!Array.isArray(tasks)) return [];
   return (tasks as SnapshotTask[])
@@ -103,18 +133,50 @@ export function summarizeTasks(snapshot: unknown): Array<{
       status: text(task.status),
       platform: text(task.platform),
       file_path: text(task.file_path),
+      error_code: text(task.error_code),
     }));
+}
+
+function splitConcatenatedUrls(value: string): string[] {
+  const starts = [...value.matchAll(EMBEDDED_URL_START)]
+    .map((match) => match.index ?? 0)
+    .filter((index) => index === 0 || !/[=&/?#]/.test(value[index - 1] ?? ""));
+  if (starts.length <= 1) return [value];
+  return starts.map((start, index) => value.slice(start, starts[index + 1] ?? value.length));
 }
 
 export function extractUrls(value: string): string[] {
   const urls: string[] = [];
   for (const match of value.matchAll(URL_PATTERN)) {
-    const url = match[0].replace(TRAILING_URL_PUNCTUATION, "");
-    if (!/^https?:\/\/[^/?#]+/i.test(url) || urls.includes(url)) continue;
-    urls.push(url);
-    if (urls.length >= MAX_CHAT_URLS) break;
+    for (const piece of splitConcatenatedUrls(match[0])) {
+      const url = piece.replace(TRAILING_URL_PUNCTUATION, "");
+      if (!/^https?:\/\/[^/?#]+/i.test(url) || urls.includes(url)) continue;
+      urls.push(url);
+      if (urls.length >= MAX_CHAT_URLS) return urls;
+    }
   }
   return urls;
+}
+
+async function waitForDownloads(
+  sidecarRequest: SidecarRequest,
+  taskIds: string[] | undefined,
+  timeoutSec: number,
+  signal?: AbortSignal,
+): Promise<{ tasks: TaskSummary[]; timedOut: boolean }> {
+  const deadline = Date.now() + timeoutSec * 1000;
+  const wanted = taskIds?.length ? new Set(taskIds) : null;
+  while (true) {
+    if (signal?.aborted) throw new Error("等待下载已取消");
+    const listed = summarizeTasks(await sidecarRequest("app.getSnapshot", {}));
+    const watched = wanted ? listed.filter((task) => wanted.has(task.id)) : listed;
+    const missing = wanted ? [...wanted].filter((id) => !watched.some((task) => task.id === id)) : [];
+    const active = watched.filter((task) => ACTIVE_TASK_STATUSES.has(task.status));
+    if ((missing.length === 0 && active.length === 0) || Date.now() >= deadline) {
+      return { tasks: watched, timedOut: missing.length > 0 || active.length > 0 };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 function lastUserText(messages: UIMessage[]): string {
@@ -123,29 +185,118 @@ function lastUserText(messages: UIMessage[]): string {
   return last.parts.map((part) => (part?.type === "text" ? part.text : "")).join("\n");
 }
 
-function onlyLinks(value: string, urls: string[]): boolean {
-  return urls.reduce((rest, url) => rest.split(url).join(" "), value).replace(FILLER_PATTERN, "") === "";
+export type DownloadOptions = {
+  quality?: z.infer<typeof qualitySchema>;
+  audio_only?: boolean;
+  download_subtitles?: boolean;
+};
+
+export function linkRequest(value: string): { urls: string[]; options: DownloadOptions } | null {
+  const urls = extractUrls(value);
+  if (urls.length === 0) return null;
+  const rest = urls.reduce((text, url) => text.split(url).join("\n"), value);
+  const lines = rest.split("\n").map((line) => line.trim()).filter(Boolean);
+  const optionLines = lines.filter((line) => OPTION_LINE.test(line));
+  const other = lines.filter((line) => !OPTION_LINE.test(line)).join(" ");
+  if (other.replace(FILLER_PATTERN, "") !== "") return null;
+  if (optionLines.length > 1) return null;
+  const options: DownloadOptions = {};
+  const raw = optionLines[0]?.match(OPTION_LINE)?.[1] ?? "";
+  if (raw) {
+    const quality = raw.match(/画质\s+(best|1080p|720p|480p|360p)/)?.[1];
+    if (quality === "best" || quality === "1080p" || quality === "720p" || quality === "480p" || quality === "360p") {
+      options.quality = quality;
+    }
+    if (raw.includes("仅音频")) options.audio_only = true;
+    if (raw.includes("字幕")) options.download_subtitles = true;
+  }
+  return { urls, options };
 }
 
 export type DownloadToolOutput = { url: string; taskIds: string[] };
+export type PlaylistEntryPreview = { index: number; title: string; url: string; available: boolean };
+export type PlaylistPreview = { kind: "playlist"; url: string; title: string; entries: PlaylistEntryPreview[] };
+export type DownloadResult = DownloadToolOutput | PlaylistPreview;
+
+export function looksLikePlaylistUrl(url: string): boolean {
+  const text = url.trim().toLowerCase();
+  if (!text) return false;
+  if (text.includes("list=") || text.includes("/playlist") || text.includes("/lists/") || text.includes("/collection/") || text.includes("/series/")) {
+    return true;
+  }
+  return text.includes("bilibili.com") && (
+    text.includes("/video/") || text.includes("/bangumi/play/") || text.includes("season") || text.includes("episode") || text.includes("favlist")
+  );
+}
+
+function playlistEntries(payload: Record<string, unknown>): PlaylistEntryPreview[] {
+  const raw = Array.isArray(payload.entries) ? payload.entries : [];
+  return raw.flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const entry = item as Record<string, unknown>;
+    const url = text(entry.url).trim();
+    if (!url) return [];
+    const parsed = Number(entry.index);
+    return [{
+      index: Number.isFinite(parsed) && parsed > 0 ? parsed : index + 1,
+      title: text(entry.title).trim() || url,
+      url,
+      available: entry.available !== false && entry.available !== "0",
+    }];
+  });
+}
 
 function createdTaskIds(response: unknown): string[] {
   const ids = (response as { taskIds?: unknown } | null)?.taskIds;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && id !== "") : [];
 }
 
-type DownloadInput = {
-  url: string;
-  quality?: z.infer<typeof qualitySchema>;
-  audio_only?: boolean;
-  download_subtitles?: boolean;
-};
+type DownloadInput = DownloadOptions & { url: string };
+
+async function inspectPlaylist(
+  sidecarRequest: SidecarRequest,
+  options: AgentToolsOptions,
+  url: string,
+  signal?: AbortSignal,
+): Promise<PlaylistPreview | null> {
+  const wait = options.waitForParseResult;
+  if (!wait) return null;
+  const started = await sidecarRequest("download.parseUrls", { urls: [url], allow_playlist: true, login_mode: "auto" }) as { parseId?: unknown };
+  const parseId = text(started?.parseId);
+  if (!parseId) throw new Error("无法解析这个链接，请稍后再试");
+  let result: unknown;
+  try {
+    result = await wait(parseId, options.parseTimeoutMs ?? PARSE_TIMEOUT_MS, signal);
+  } catch (error) {
+    await sidecarRequest("download.cancelParse", { parseId }).catch(() => undefined);
+    if (signal?.aborted) throw error;
+    throw new Error("解析超时，请稍后再试");
+  }
+  const payload = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+  if (payload.ok === false) throw new Error("无法解析这个链接，请确认链接后重试");
+  const entries = playlistEntries(payload);
+  if (entries.length <= 1) return null;
+  const playlist = payload.playlist && typeof payload.playlist === "object" ? payload.playlist as Record<string, unknown> : {};
+  const info = payload.info && typeof payload.info === "object" ? payload.info as Record<string, unknown> : {};
+  return {
+    kind: "playlist",
+    url,
+    title: text(playlist.title).trim() || text(info.title).trim() || url,
+    entries,
+  };
+}
 
 async function startDownload(
   sidecarRequest: SidecarRequest,
   { url, quality, audio_only, download_subtitles }: DownloadInput,
-): Promise<DownloadToolOutput> {
+  toolOptions: AgentToolsOptions = {},
+  signal?: AbortSignal,
+): Promise<DownloadResult> {
   if (!/^https?:\/\//i.test(url)) throw new Error("仅支持 http(s) 链接");
+  if (looksLikePlaylistUrl(url)) {
+    const preview = await inspectPlaylist(sidecarRequest, toolOptions, url, signal);
+    if (preview) return preview;
+  }
   const taskOptions: Record<string, unknown> = {};
   if (quality) taskOptions.quality = quality;
   if (audio_only) taskOptions.postprocessing = "mp3";
@@ -153,9 +304,28 @@ async function startDownload(
   const created = await sidecarRequest("download.createTasks", {
     urls: [url],
     items: [{ url }],
+    expand_playlists: false,
+    login_mode: "auto",
     ...(Object.keys(taskOptions).length ? { task_options: taskOptions } : {}),
   });
   return { url, taskIds: createdTaskIds(created) };
+}
+
+function runArtifacts(run: Record<string, unknown>): Array<Record<string, unknown>> {
+  const source = Array.isArray(run.source_artifacts) ? run.source_artifacts : [];
+  const steps = Array.isArray(run.step_results) ? run.step_results : [];
+  const produced = steps.flatMap((step) => {
+    if (!step || typeof step !== "object") return [];
+    const items = (step as { produced?: unknown }).produced;
+    return Array.isArray(items) ? items : [];
+  });
+  return [...source, ...produced].filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object");
+}
+
+function insideDir(filePath: string, dir: string): boolean {
+  const root = path.resolve(dir);
+  const target = path.resolve(filePath);
+  return target === root || target.startsWith(root + path.sep);
 }
 
 function writeText(writer: UIMessageStreamWriter, value: string): void {
@@ -165,9 +335,10 @@ function writeText(writer: UIMessageStreamWriter, value: string): void {
   writer.write({ type: "text-end", id });
 }
 
-function linkSummary(started: number, failed: number, withNote: boolean): string {
+function linkSummary(started: number, failed: number, playlists: number, withNote: boolean): string {
   const lines: string[] = [];
   if (started) lines.push(`已开始下载 ${started} 个链接，进度会显示在下方。`);
+  if (playlists) lines.push(`有 ${playlists} 个合集，请在下方选择要下载的条目。`);
   if (failed) lines.push(`有 ${failed} 个链接未能加入下载，请检查链接后重试。`);
   if (withNote) lines.push("消息里的其他要求需要先在“模型配置”中设置模型才能处理。");
   return lines.join("\n");
@@ -254,9 +425,22 @@ export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentT
       execute: async () => sidecarRequest("harness.listProcessors", {}),
     }),
     list_tasks: tool({
-      description: "列出最近的下载任务（最多 30 条，最新在前）。List recent download tasks.",
+      description: "列出最近的下载任务（最多 30 条，最新在前，含失败码 error_code）。List recent download tasks.",
       inputSchema: z.object({}),
       execute: async () => summarizeTasks(await sidecarRequest("app.getSnapshot", {})),
+    }),
+    wait_for_downloads: tool({
+      description: "等待下载结束。省略 taskIds 时等待当前全部进行中的任务。Wait until downloads finish or time out.",
+      inputSchema: z.object({
+        taskIds: z.array(z.string().min(1)).max(30).optional().describe("要等待的任务编号；省略则等待当前全部进行中任务"),
+        timeoutSec: z.number().int().min(1).max(180).optional().describe("最多等待秒数，默认 60"),
+      }),
+      execute: async ({ taskIds, timeoutSec }, { abortSignal }) => waitForDownloads(
+        sidecarRequest,
+        taskIds,
+        timeoutSec ?? 60,
+        abortSignal,
+      ),
     }),
     download_video: tool({
       description: "按网页或视频链接新建下载任务。Create a download task from a URL.",
@@ -266,7 +450,7 @@ export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentT
         audio_only: z.boolean().optional().describe("仅下载音频（MP3）"),
         download_subtitles: z.boolean().optional(),
       }),
-      execute: (input) => startDownload(sidecarRequest, input),
+      execute: (input, { abortSignal }) => startDownload(sidecarRequest, input, options, abortSignal),
     }),
     run_post_process: tool({
       description: "对已完成的下载任务运行后处理；不传 steps 时使用设置中的默认步骤。Run post-processing on a completed task.",
@@ -293,6 +477,33 @@ export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentT
       description: "停止一次正在运行的后处理。Cancel a running post-processing run.",
       inputSchema: z.object({ runId: z.string().min(1) }),
       execute: async ({ runId }) => sidecarRequest("harness.cancelRun", { runId }),
+    }),
+    read_post_process_text: tool({
+      description: "读取一次后处理运行生成的转写或简报正文。Read the transcript or summary text from a post-processing run.",
+      inputSchema: z.object({
+        runId: z.string().min(1),
+        kind: z.enum(["transcript", "summary"]),
+        offset: z.number().int().min(0).optional().describe("从第几个字符开始，默认 0"),
+        maxChars: z.number().int().min(1).max(READ_TEXT_MAX).optional().describe("最多返回多少字符，默认 8000"),
+      }),
+      execute: async ({ runId, kind, offset, maxChars }) => {
+        const run = (await sidecarRequest("harness.getRun", { runId })) as Record<string, unknown> | null;
+        const workDir = text(run?.work_dir);
+        if (!run || !workDir) throw new Error("找不到这次后处理运行");
+        const artifact = [...runArtifacts(run)].reverse().find((item) => item.kind === kind && text(item.path));
+        const filePath = text(artifact?.path);
+        if (!filePath || !insideDir(filePath, workDir)) throw new Error(kind === "transcript" ? "这次运行还没有转写" : "这次运行还没有简报");
+        let body = "";
+        try {
+          body = fs.readFileSync(filePath, "utf8");
+        } catch {
+          throw new Error(kind === "transcript" ? "这次运行还没有转写" : "这次运行还没有简报");
+        }
+        const start = offset ?? 0;
+        const limit = maxChars ?? READ_TEXT_LIMIT;
+        const slice = body.slice(start, start + limit);
+        return { runId, kind, offset: start, text: slice, truncated: start + slice.length < body.length, totalChars: body.length };
+      },
     }),
     manage_task: tool({
       description: "控制下载任务：暂停、继续、取消、重试、删除单个任务，或全部暂停、全部继续、清理已完成。Control download tasks.",
@@ -358,6 +569,7 @@ export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentT
           harness_auto_run: raw.harness_auto_run,
           harness_steps: raw.harness_steps,
           theme_mode: raw.theme_mode,
+          cookies_from_browser: raw.cookies_from_browser,
         };
       },
     }),
@@ -375,6 +587,7 @@ export function createAgentTools(sidecarRequest: SidecarRequest, options: AgentT
           name: z.string().min(1),
           params: z.record(z.unknown()).optional(),
         })).max(20).optional(),
+        cookies_from_browser: z.enum(["", ...COOKIE_BROWSERS]).optional().describe("用户明确同意后才设置。Use browser login state only after the user agrees."),
       }),
       execute: async (patch) => {
         const entries = Object.entries(patch).filter(([, value]) => value !== undefined);
@@ -502,12 +715,54 @@ export function createSearchWaiter(subscribe: SubscribeSidecarEvents): WaitForSe
   });
 }
 
+export function createParseWaiter(subscribe: SubscribeSidecarEvents): WaitForParseResult {
+  const early = new Map<string, unknown>();
+  subscribe((event) => {
+    if (event.event !== PARSE_RESULT_EVENT) return;
+    const parseId = text(event.payload?.parseId);
+    if (parseId && !early.has(parseId)) early.set(parseId, event.payload);
+  });
+  return (parseId, timeoutMs, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("解析已取消"));
+      return;
+    }
+    const buffered = early.get(parseId);
+    if (buffered) {
+      early.delete(parseId);
+      resolve(buffered);
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    let settled = false;
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      unsubscribe?.();
+      finish();
+    };
+    const onAbort = () => settle(() => reject(new Error("解析已取消")));
+    const timer = setTimeout(() => settle(() => reject(new Error("解析超时"))), timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    unsubscribe = subscribe((event) => {
+      if (event.event === PARSE_RESULT_EVENT && event.payload?.parseId === parseId) {
+        early.delete(parseId);
+        settle(() => resolve(event.payload));
+      }
+    });
+    if (settled) unsubscribe();
+  });
+}
+
 export type AgentChatServiceOptions = {
   dataDir: string;
   codec: SecretCodec;
   sidecarRequest: SidecarRequest;
   onSidecarEvent?: SubscribeSidecarEvents;
   openPath?: OpenOutputPath;
+  skillText?: string;
   createModel?: (config: { baseUrl: string; model: string; apiKey: string }) => LanguageModel;
   log?: (message: string) => void;
 };
@@ -516,6 +771,7 @@ export class AgentChatService {
   private readonly configPath: string;
   private readonly token = randomBytes(32).toString("hex");
   private readonly tools: AgentTools;
+  private readonly toolOptions: AgentToolsOptions;
   private readonly inflight = new Set<AbortController>();
   private server: http.Server | null = null;
   private starting: Promise<AgentChatEndpoint> | null = null;
@@ -524,13 +780,11 @@ export class AgentChatService {
   constructor(private readonly options: AgentChatServiceOptions) {
     this.configPath = path.join(options.dataDir, CONFIG_FILE);
     const subscribe = options.onSidecarEvent;
-    this.tools = createAgentTools(
-      options.sidecarRequest,
-      {
-        ...(subscribe ? { waitForSearchResult: createSearchWaiter(subscribe) } : {}),
-        ...(options.openPath ? { openPath: options.openPath } : {}),
-      },
-    );
+    this.toolOptions = {
+      ...(subscribe ? { waitForSearchResult: createSearchWaiter(subscribe), waitForParseResult: createParseWaiter(subscribe) } : {}),
+      ...(options.openPath ? { openPath: options.openPath } : {}),
+    };
+    this.tools = createAgentTools(options.sidecarRequest, this.toolOptions);
   }
 
   getConfig(): AgentChatConfig {
@@ -635,10 +889,11 @@ export class AgentChatService {
     const stored = this.readStored();
     const configured = Boolean(stored.baseUrl && stored.model);
     const userText = lastUserText(messages);
-    const urls = extractUrls(userText);
-    const linksOnly = urls.length > 0 && onlyLinks(userText, urls);
+    const request = linkRequest(userText);
+    const urls = request?.urls ?? extractUrls(userText);
+    const linksOnly = request !== null;
     if (linksOnly || (urls.length > 0 && !configured)) {
-      return this.streamDirect(res, (writer) => this.downloadLinks(writer, urls, controller.signal, !linksOnly));
+      return this.streamDirect(res, (writer) => this.downloadLinks(writer, urls, request?.options ?? {}, controller.signal, !linksOnly));
     }
     if (!configured) return this.streamDirect(res, (writer) => writeText(writer, NEED_MODEL_TEXT));
 
@@ -648,7 +903,7 @@ export class AgentChatService {
       : createOpenAI({ baseURL: stored.baseUrl, apiKey }).chat(stored.model);
     const result = streamText({
       model,
-      system: AGENT_SYSTEM_PROMPT,
+      system: buildSystemPrompt(this.options.skillText),
       messages: await convertToModelMessages(messages, { tools: this.tools, ignoreIncompleteToolCalls: true }),
       tools: this.tools,
       stopWhen: stepCountIs(AGENT_CHAT_MAX_STEPS),
@@ -679,18 +934,26 @@ export class AgentChatService {
     void pipeUIMessageStreamToResponse({ response: res, stream, headers: CORS_HEADERS });
   }
 
-  private async downloadLinks(writer: UIMessageStreamWriter, urls: string[], signal: AbortSignal, withNote: boolean): Promise<void> {
+  private async downloadLinks(
+    writer: UIMessageStreamWriter,
+    urls: string[],
+    downloadOptions: DownloadOptions,
+    signal: AbortSignal,
+    withNote: boolean,
+  ): Promise<void> {
     let started = 0;
     let failed = 0;
+    let playlists = 0;
     writer.write({ type: "start-step" });
     for (const [index, url] of urls.entries()) {
       if (signal.aborted) return;
       const toolCallId = `link-${randomBytes(6).toString("hex")}-${index}`;
-      writer.write({ type: "tool-input-available", toolCallId, toolName: "download_video", input: { url } });
+      writer.write({ type: "tool-input-available", toolCallId, toolName: "download_video", input: { url, ...downloadOptions } });
       try {
-        const output = await startDownload(this.options.sidecarRequest, { url });
+        const output = await startDownload(this.options.sidecarRequest, { url, ...downloadOptions }, this.toolOptions, signal);
         writer.write({ type: "tool-output-available", toolCallId, output });
-        started += 1;
+        if ("kind" in output) playlists += 1;
+        else started += 1;
       } catch (error) {
         const errorText = error instanceof Error && error.message ? error.message : "加入下载失败";
         writer.write({ type: "tool-output-error", toolCallId, errorText });
@@ -699,7 +962,7 @@ export class AgentChatService {
     }
     writer.write({ type: "finish-step" });
     writer.write({ type: "start-step" });
-    writeText(writer, linkSummary(started, failed, withNote));
+    writeText(writer, linkSummary(started, failed, playlists, withNote));
     writer.write({ type: "finish-step" });
   }
 

@@ -14,6 +14,7 @@ import {
   shell,
 } from "electron";
 import { AgentChatService, type AgentChatConfigInput } from "./agentChat";
+import { assistantMessageFromItems } from "./assistantInbound";
 import { MediaWorkbench } from "./mediaWorkbench";
 import type { ExportRequest } from "./mediaTypes";
 import { writeStderr } from "./stdio";
@@ -53,7 +54,7 @@ import { ConnectionState } from "./protocol";
 import { runtimeInfo } from "./runtimeInfo";
 import { registerProtocolClient } from "./protocolClient";
 import { SidecarProcess, resolveRepoRoot } from "./sidecar";
-import { resourcesRoot } from "./paths";
+import { agentSkillPath, resolveMediaBinDir, resourcesRoot } from "./paths";
 import { openSettingsWindow } from "./settingsWindow";
 import { TaskTracker } from "./taskTracker";
 import { TaskProgressRelay } from "./taskProgressRelay";
@@ -265,6 +266,23 @@ function payloadToItem(payload: DeepLinkAddPayload): BridgeEnqueueItem {
   };
 }
 
+const pendingAssistantMessages: string[] = [];
+let assistantReady = false;
+
+function deliverAssistantMessage(text: string): void {
+  if (!text) return;
+  if (!mainWindow) {
+    if (app.isReady()) createWindow();
+  } else {
+    focusMainWindow();
+  }
+  if (!assistantReady || !mainWindow) {
+    pendingAssistantMessages.push(text);
+    return;
+  }
+  mainWindow.webContents.send("app:agentInbound", text);
+}
+
 function enqueueFromExternal(items: BridgeEnqueueItem[]): void {
   const unique = dedupeItems(items);
   if (unique.length === 0) return;
@@ -274,7 +292,7 @@ function enqueueFromExternal(items: BridgeEnqueueItem[]): void {
     return;
   }
 
-  void flushEnqueueItems(unique);
+  deliverAssistantMessage(assistantMessageFromItems(unique));
 }
 
 function extractTaskIds(result: unknown): string[] {
@@ -396,7 +414,7 @@ async function flushPendingEnqueue(): Promise<void> {
   if (pendingEnqueueItems.length === 0) return;
   if (!sidecarReady || !sidecar) return;
   const items = pendingEnqueueItems.splice(0, pendingEnqueueItems.length);
-  await flushEnqueueItems(items);
+  deliverAssistantMessage(assistantMessageFromItems(items));
 }
 
 function currentRuntimeInfo() {
@@ -910,7 +928,7 @@ function registerIpc(): void {
     return telegramController;
   });
   mediaWorkbench = new MediaWorkbench({
-    dataDir: resolveDownanyDataDir(process.env, process.platform, app.getPath("home")), binDir: path.join(resourcesRoot(__dirname), "bin"),
+    dataDir: resolveDownanyDataDir(process.env, process.platform, app.getPath("home")), binDir: resolveMediaBinDir(__dirname),
     lookup: async (id) => {
       if (sidecarStartup) await sidecarStartup;
       const result = await sidecar?.request("app.getSnapshot", {}) as { tasks?: { id: string; status: string; file_path: string }[] } | undefined;
@@ -953,6 +971,9 @@ function registerIpc(): void {
       const err = await shell.openPath(target);
       if (err) throw new Error(err);
     },
+    skillText: (() => {
+      try { return fs.readFileSync(agentSkillPath(__dirname), "utf8"); } catch { return ""; }
+    })(),
     log: (message) => writeStderr(`${message}\n`),
   });
   ipcMain.handle("chat:getEndpoint", (event) => {
@@ -961,6 +982,10 @@ function registerIpc(): void {
   });
   ipcMain.handle("chat:getConfig", () => agentChat!.getConfig());
   ipcMain.handle("chat:saveConfig", (_event, input: AgentChatConfigInput) => agentChat!.saveConfig(input));
+  ipcMain.handle("chat:takeInbound", () => {
+    assistantReady = true;
+    return pendingAssistantMessages.splice(0, pendingAssistantMessages.length);
+  });
   ipcMain.handle("sidecar:request", async (_evt, method: string, payload: unknown) => {
     if (sidecarStartup) {
       await sidecarStartup;

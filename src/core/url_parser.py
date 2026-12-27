@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 from src.core.download_task import VideoInfo
 from src.core.douyin_public import public_douyin_id, resolve_public_douyin, PublicDouyinUnavailable
 from src.core.douyin_url import is_douyin_url, normalize_douyin_url
+from src.core.kuaishou_public import public_kuaishou_id, resolve_public_kuaishou, PublicKuaishouUnavailable
 from src.core.formats import summarize_formats
 from src.core.http_headers import DEFAULT_HTTP_HEADERS
 from src.core.platform_detector import PlatformDetector
@@ -401,6 +402,16 @@ class ParseSession:
             try:
                 info, _media = resolve_public_douyin(self.url, proxy=self.proxy, timeout=self.timeout)
             except PublicDouyinUnavailable as exc:
+                raise ParseFailed(str(exc)) from exc
+            if self._cancelled:
+                raise ParseCancelled(self.url)
+            return ParseResult(info=info)
+        if public_kuaishou_id(self.url):
+            if self._cancelled:
+                raise ParseCancelled(self.url)
+            try:
+                info, _media = resolve_public_kuaishou(self.url, proxy=self.proxy, timeout=self.timeout)
+            except PublicKuaishouUnavailable as exc:
                 raise ParseFailed(str(exc)) from exc
             if self._cancelled:
                 raise ParseCancelled(self.url)

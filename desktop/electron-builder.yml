@@ -10,6 +10,10 @@ files:
   - dist-electron/**/*
   - package.json
 extraResources:
+  - from: ../agent-skills
+    to: agent-skills
+    filter:
+      - "**/*"
   - from: resources/bin
     to: bin
     filter:

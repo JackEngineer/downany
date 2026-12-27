@@ -37,6 +37,7 @@ class Platform(Enum):
     INSTAGRAM = "instagram"
     PORNHUB = "pornhub"
     XIAOHONGSHU = "xiaohongshu"
+    KUAISHOU = "kuaishou"
     UNKNOWN = "unknown"
 
 

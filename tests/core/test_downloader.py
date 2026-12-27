@@ -791,6 +791,29 @@ def test_public_douyin_uses_verified_original_identity_and_existing_output_plan(
     assert "cookiesfrombrowser" not in factory.option_snapshots[0]
 
 
+def test_public_kuaishou_uses_verified_original_identity_and_existing_output_plan(tmp_path):
+    url = "https://www.kuaishou.com/short-video/3xabc123"
+    staging = tmp_path / "public-kuaishou"
+    staging.mkdir()
+    main = staging / "media.mp4"
+    main.write_bytes(b"media")
+    task = DownloadTask(video_info=VideoInfo(url=url, title="Public work", platform=Platform.KUAISHOU),
+                        options=DownloadOptions(login_mode="inherit", cookies_from_browser="chrome"))
+    factory = FakeYDLFactory(_info(main, extractor="generic", id="cdn-address", direct=True))
+    downloader = Downloader(ydl_factory=factory)
+    with patch("src.core.downloader.resolve_public_kuaishou", return_value=(task.video_info, "https://tymov2.a.kwimgs.com/video.mp4")) as resolver:
+        result = downloader.download(url, compile_output_plan(task), toolchain=_toolchain(tmp_path),
+                                     staging_dir=staging)
+    resolver.assert_called_once_with(url, proxy=None)
+    assert factory.urls == ["https://tymov2.a.kwimgs.com/video.mp4"]
+    assert result.source_key == "kuaishou-3xabc123"
+    assert result.rendered_leaf == "Public work [kuaishou-3xabc123].mp4"
+    assert downloader.last_info.url == url
+    assert factory.option_snapshots[0]["http_headers"]["Referer"] == "https://www.kuaishou.com/"
+    assert "cookiesfrombrowser" not in factory.option_snapshots[0]
+    assert any(item.get("key") == "FFmpegMetadata" for item in factory.option_snapshots[0].get("postprocessors", []))
+
+
 def test_public_douyin_does_not_override_inherited_credentials(tmp_path):
     url = "https://www.douyin.com/video/123456"
     staging = tmp_path / "inherit-douyin"

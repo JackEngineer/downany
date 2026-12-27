@@ -44,6 +44,7 @@ class DownloadError(Exception):
         ("Please update yt-dlp", ec.YTDLP_OUTDATED),
         ("GVS PO Token required", ec.NEED_PO_TOKEN),
         ("Unsupported URL", ec.UNSUPPORTED),
+        ("ERROR: [XiaoHongShu] 65bd9a7d00000000080226ea: No video formats found", "site_response_unavailable"),
         (
             "ERROR: [generic] not-a-video: Unable to download webpage: HTTP Error 404: Not Found",
             ec.UNSUPPORTED,
