@@ -32,7 +32,7 @@ const MAX_LISTED_TASKS = 30;
 export const MAX_CHAT_URLS = 20;
 const URL_PATTERN = /https?:\/\/[^\s<>"'`，。！？；：、（）【】《》「」]+/gi;
 const EMBEDDED_URL_START = /https?:\/\//gi;
-const ACTIVE_TASK_STATUSES = new Set(["pending", "downloading"]);
+const ACTIVE_TASK_STATUSES = new Set(["pending", "downloading", "paused"]);
 const COOKIE_BROWSERS = ["chrome", "safari", "firefox", "edge"] as const;
 const TRAILING_URL_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 const FILLER_PATTERN = /[\s\p{P}\p{S}]+/gu;
@@ -44,6 +44,17 @@ const PARSE_RESULT_EVENT = "download.parseResult";
 const OPTION_LINE = /^下载选项：(.+)$/;
 const READ_TEXT_LIMIT = 8_000;
 const READ_TEXT_MAX = 20_000;
+export const DIRECT_DOWNLOAD_TIMEOUT_SEC = 600;
+const DOWNLOAD_WAIT_POLL_MS = 500;
+const DOWNLOAD_FILLERS = [
+  "请", "帮我", "帮忙", "下载", "下一下", "把", "这个", "一下", "视频", "要", "我", "给",
+  "please", "download", "this", "the", "video", "link",
+] as const;
+const AUDIO_ONLY_PHRASES = ["只要音频", "仅音频", "audio only", "mp3"] as const;
+const SUBTITLE_PHRASES = ["字幕", "subtitles"] as const;
+const QUALITY_PHRASES = ["画质", "best", "1080p", "720p", "480p", "360p"] as const;
+const DOWNLOAD_OPTION_PHRASES = [...AUDIO_ONLY_PHRASES, ...SUBTITLE_PHRASES, ...QUALITY_PHRASES];
+const QUALITY_TOKEN = /\b(best|1080p|720p|480p|360p)\b/i;
 
 export type SidecarRequest = (method: string, payload: Record<string, unknown>) => Promise<unknown>;
 export type SidecarEvent = { event: string; payload: Record<string, unknown> };
@@ -80,9 +91,9 @@ export const AGENT_SYSTEM_PROMPT = [
   "找视频：泛搜索混有广告和旧内容，优先把频道名或 @handle 写进查询，“最新”类需求加时间短语（如 AI news this week）；标注“首映 / Premieres”的还没上传、直播与 Shorts 单独说明。",
   "先列候选（标题、频道、时长、链接）让用户挑；只有用户明确要求下载或选定后才调用 download_video。",
   "播放列表或合集链接会先返回条目。把条目标给用户挑，等用户选定后再下载所选链接。",
-  "下载是异步的。用户要结果时调用 wait_for_downloads，再根据任务状态说明完成或失败原因。失败且 error_code 为 network 时可重试；need_login 时先查看 cookies_from_browser，用户同意后再改设置并重试。不要在用户未同意时读取浏览器登录状态。",
+  "用户只要求下载链接时，应用会先直接下载并等待结果，成功则不会把消息交给你。只有下载未能完成时才会把结果说明交给你。下载是异步的。用户要结果时调用 wait_for_downloads，再根据任务状态说明完成或失败原因。失败且 error_code 为 network 时可重试；need_login 时先查看 cookies_from_browser，用户同意后再改设置并重试。不要在用户未同意时读取浏览器登录状态。不要自行开启 Cookie。",
   "要转写、总结、章节或金句：先下载时带字幕，或下载完成后运行语音转文字，再用 read_post_process_text 读取转写或简报；转写很长时分段读取后合并，时间戳与引文须来自转写。",
-  "You are the Downany download assistant and primary interface. Use the provided tools to search, download, wait for completion, control tasks, inspect history, view or update settings, run post-processing, and open outputs. Prefer channel-first, time-aware searches; show candidates and download only when asked. Playlist links return entries first. Retry network failures. Use browser cookies only after the user agrees. Never invent links or task IDs; reply concisely in the user's language.",
+  "You are the Downany download assistant and primary interface. Use the provided tools to search, download, wait for completion, control tasks, inspect history, view or update settings, run post-processing, and open outputs. Prefer channel-first, time-aware searches; show candidates and download only when asked. Playlist links return entries first. The app downloads link-only requests first and calls you only when a download cannot finish. Retry network failures. Use browser cookies only after the user agrees. Never enable cookies yourself. Never invent links or task IDs; reply concisely in the user's language.",
 ].join("\n");
 
 export function skillBody(markdown: string): string {
@@ -163,6 +174,7 @@ async function waitForDownloads(
   taskIds: string[] | undefined,
   timeoutSec: number,
   signal?: AbortSignal,
+  pollMs = DOWNLOAD_WAIT_POLL_MS,
 ): Promise<{ tasks: TaskSummary[]; timedOut: boolean }> {
   const deadline = Date.now() + timeoutSec * 1000;
   const wanted = taskIds?.length ? new Set(taskIds) : null;
@@ -175,7 +187,7 @@ async function waitForDownloads(
     if ((missing.length === 0 && active.length === 0) || Date.now() >= deadline) {
       return { tasks: watched, timedOut: missing.length > 0 || active.length > 0 };
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
@@ -191,32 +203,113 @@ export type DownloadOptions = {
   download_subtitles?: boolean;
 };
 
-export function linkRequest(value: string): { urls: string[]; options: DownloadOptions } | null {
+export type ChatRoute =
+  | { kind: "direct-download"; request: { urls: string[]; options: DownloadOptions }; extraUnconfiguredNote: boolean }
+  | { kind: "model" }
+  | { kind: "need-model" };
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripPhrases(value: string, phrases: readonly string[]): string {
+  let rest = value;
+  const ordered = [...phrases].sort((a, b) => b.length - a.length);
+  for (const phrase of ordered) {
+    if (/^[\x00-\x7F]+$/.test(phrase)) {
+      rest = rest.replace(new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "gi"), " ");
+    } else {
+      rest = rest.split(phrase).join(" ");
+    }
+  }
+  return rest;
+}
+
+function parseQuality(value: string): DownloadOptions["quality"] | undefined {
+  const token = value.match(QUALITY_TOKEN)?.[1]?.toLowerCase();
+  if (token === "best" || token === "1080p" || token === "720p" || token === "480p" || token === "360p") return token;
+  return undefined;
+}
+
+function remainderAfterUrls(value: string, urls: string[]): string {
+  return urls.reduce((text, url) => text.split(url).join("\n"), value);
+}
+
+function phrasePresent(value: string, phrase: string): boolean {
+  if (/^[\x00-\x7F]+$/.test(phrase)) return new RegExp(`\\b${escapeRegExp(phrase)}\\b`, "i").test(value);
+  return value.includes(phrase);
+}
+
+function parseDownloadOptions(value: string): DownloadOptions {
+  const options: DownloadOptions = {};
   const urls = extractUrls(value);
-  if (urls.length === 0) return null;
-  const rest = urls.reduce((text, url) => text.split(url).join("\n"), value);
+  const rest = remainderAfterUrls(value, urls);
+  const optionLine = rest.split("\n").map((line) => line.trim()).find((line) => OPTION_LINE.test(line));
+  const raw = optionLine?.match(OPTION_LINE)?.[1] ?? rest;
+  const quality = parseQuality(raw);
+  if (quality) options.quality = quality;
+  if (AUDIO_ONLY_PHRASES.some((phrase) => phrasePresent(raw, phrase))) options.audio_only = true;
+  if (SUBTITLE_PHRASES.some((phrase) => phrasePresent(raw, phrase))) options.download_subtitles = true;
+  return options;
+}
+
+function downloadRemainder(value: string): string {
+  const urls = extractUrls(value);
+  const rest = remainderAfterUrls(value, urls);
   const lines = rest.split("\n").map((line) => line.trim()).filter(Boolean);
   const optionLines = lines.filter((line) => OPTION_LINE.test(line));
+  if (optionLines.length > 1) return "下载选项";
   const other = lines.filter((line) => !OPTION_LINE.test(line)).join(" ");
-  if (other.replace(FILLER_PATTERN, "") !== "") return null;
-  if (optionLines.length > 1) return null;
-  const options: DownloadOptions = {};
-  const raw = optionLines[0]?.match(OPTION_LINE)?.[1] ?? "";
-  if (raw) {
-    const quality = raw.match(/画质\s+(best|1080p|720p|480p|360p)/)?.[1];
-    if (quality === "best" || quality === "1080p" || quality === "720p" || quality === "480p" || quality === "360p") {
-      options.quality = quality;
-    }
-    if (raw.includes("仅音频")) options.audio_only = true;
-    if (raw.includes("字幕")) options.download_subtitles = true;
+  const withoutOptions = stripPhrases(other, DOWNLOAD_OPTION_PHRASES);
+  return stripPhrases(withoutOptions, DOWNLOAD_FILLERS).replace(FILLER_PATTERN, "");
+}
+
+export function routeChatTurn(userText: string, modelConfigured: boolean): ChatRoute {
+  const urls = extractUrls(userText);
+  const options = parseDownloadOptions(userText);
+  const leftover = urls.length ? downloadRemainder(userText) : userText;
+  if (urls.length > 0 && leftover === "") {
+    return { kind: "direct-download", request: { urls, options }, extraUnconfiguredNote: false };
   }
-  return { urls, options };
+  if (urls.length > 0) {
+    if (modelConfigured) return { kind: "model" };
+    return { kind: "direct-download", request: { urls, options }, extraUnconfiguredNote: true };
+  }
+  if (modelConfigured) return { kind: "model" };
+  return { kind: "need-model" };
+}
+
+function taskFailed(task: TaskSummary): boolean {
+  return task.status === "failed" || (task.status === "cancelled" && task.error_code !== "");
+}
+
+function downloadFailed(outcome: DirectDownloadOutcome): boolean {
+  return !outcome.timedOut && (outcome.enqueueFailed.length > 0 || outcome.tasks.some(taskFailed));
+}
+
+function outcomeNote(outcome: DirectDownloadOutcome, urlsByTask: Map<string, string>): string {
+  const lines = ["下载结果："];
+  for (const failed of outcome.enqueueFailed) {
+    lines.push(`url=${failed.url} status=enqueue_failed error=${failed.error}`);
+  }
+  for (const task of outcome.tasks) {
+    lines.push(`url=${urlsByTask.get(task.id) ?? ""} task=${task.id} status=${task.status} error_code=${task.error_code}`);
+  }
+  lines.push("网络失败可以重试。需要登录时先询问用户，得到同意后再使用浏览器登录。不要自行开启 Cookie。");
+  return lines.join("\n");
 }
 
 export type DownloadToolOutput = { url: string; taskIds: string[] };
 export type PlaylistEntryPreview = { index: number; title: string; url: string; available: boolean };
 export type PlaylistPreview = { kind: "playlist"; url: string; title: string; entries: PlaylistEntryPreview[] };
 export type DownloadResult = DownloadToolOutput | PlaylistPreview;
+
+export type DirectDownloadOutcome = {
+  enqueueFailed: Array<{ url: string; error: string }>;
+  playlists: PlaylistPreview[];
+  tasks: TaskSummary[];
+  timedOut: boolean;
+};
 
 export function looksLikePlaylistUrl(url: string): boolean {
   const text = url.trim().toLowerCase();
@@ -335,11 +428,18 @@ function writeText(writer: UIMessageStreamWriter, value: string): void {
   writer.write({ type: "text-end", id });
 }
 
-function linkSummary(started: number, failed: number, playlists: number, withNote: boolean): string {
+function linkSummary(outcome: DirectDownloadOutcome, withNote: boolean): string {
   const lines: string[] = [];
-  if (started) lines.push(`已开始下载 ${started} 个链接，进度会显示在下方。`);
-  if (playlists) lines.push(`有 ${playlists} 个合集，请在下方选择要下载的条目。`);
-  if (failed) lines.push(`有 ${failed} 个链接未能加入下载，请检查链接后重试。`);
+  const completed = outcome.tasks.filter((task) => task.status === "completed").length;
+  const failedTasks = outcome.tasks.filter(taskFailed).length;
+  const cancelled = outcome.tasks.filter((task) => task.status === "cancelled" && !taskFailed(task)).length;
+  if (completed) lines.push(`已下载完成 ${completed} 个链接。`);
+  if (outcome.playlists.length) lines.push(`有 ${outcome.playlists.length} 个合集，请在下方选择要下载的条目。`);
+  if (outcome.timedOut) lines.push("下载仍在进行，进度会显示在下方。");
+  if (outcome.enqueueFailed.length) lines.push(`有 ${outcome.enqueueFailed.length} 个链接未能加入下载，请检查链接后重试。`);
+  if (failedTasks) lines.push(`有 ${failedTasks} 个下载没有完成，请检查链接后重试。`);
+  if (cancelled) lines.push(`有 ${cancelled} 个下载已取消。`);
+  if (!lines.length) lines.push("这次没有开始下载。");
   if (withNote) lines.push("消息里的其他要求需要先在“模型配置”中设置模型才能处理。");
   return lines.join("\n");
 }
@@ -765,6 +865,8 @@ export type AgentChatServiceOptions = {
   skillText?: string;
   createModel?: (config: { baseUrl: string; model: string; apiKey: string }) => LanguageModel;
   log?: (message: string) => void;
+  directDownloadTimeoutSec?: number;
+  downloadWaitPollMs?: number;
 };
 
 export class AgentChatService {
@@ -888,21 +990,22 @@ export class AgentChatService {
 
     const stored = this.readStored();
     const configured = Boolean(stored.baseUrl && stored.model);
-    const userText = lastUserText(messages);
-    const request = linkRequest(userText);
-    const urls = request?.urls ?? extractUrls(userText);
-    const linksOnly = request !== null;
-    if (linksOnly || (urls.length > 0 && !configured)) {
-      return this.streamDirect(res, (writer) => this.downloadLinks(writer, urls, request?.options ?? {}, controller.signal, !linksOnly));
+    const route = routeChatTurn(lastUserText(messages), configured);
+    switch (route.kind) {
+      case "need-model":
+        return this.streamDirect(res, (writer) => writeText(writer, NEED_MODEL_TEXT));
+      case "direct-download":
+        return this.streamDirect(res, (writer) => this.downloadLinks(writer, messages, route, stored, configured, controller.signal));
+      case "model":
+        break;
+      default: {
+        const exhaustive: never = route;
+        return exhaustive;
+      }
     }
-    if (!configured) return this.streamDirect(res, (writer) => writeText(writer, NEED_MODEL_TEXT));
 
-    const apiKey = this.decryptKey(stored) || "ollama";
-    const model = this.options.createModel
-      ? this.options.createModel({ baseUrl: stored.baseUrl, model: stored.model, apiKey })
-      : createOpenAI({ baseURL: stored.baseUrl, apiKey }).chat(stored.model);
     const result = streamText({
-      model,
+      model: this.resolveModel(stored),
       system: buildSystemPrompt(this.options.skillText),
       messages: await convertToModelMessages(messages, { tools: this.tools, ignoreIncompleteToolCalls: true }),
       tools: this.tools,
@@ -934,36 +1037,112 @@ export class AgentChatService {
     void pipeUIMessageStreamToResponse({ response: res, stream, headers: CORS_HEADERS });
   }
 
+  private resolveModel(stored: StoredConfig): LanguageModel {
+    const apiKey = this.decryptKey(stored) || "ollama";
+    return this.options.createModel
+      ? this.options.createModel({ baseUrl: stored.baseUrl, model: stored.model, apiKey })
+      : createOpenAI({ baseURL: stored.baseUrl, apiKey }).chat(stored.model);
+  }
+
   private async downloadLinks(
     writer: UIMessageStreamWriter,
-    urls: string[],
-    downloadOptions: DownloadOptions,
+    messages: UIMessage[],
+    route: Extract<ChatRoute, { kind: "direct-download" }>,
+    stored: StoredConfig,
+    configured: boolean,
     signal: AbortSignal,
-    withNote: boolean,
   ): Promise<void> {
-    let started = 0;
-    let failed = 0;
-    let playlists = 0;
+    const { urls, options } = route.request;
+    const enqueueFailed: DirectDownloadOutcome["enqueueFailed"] = [];
+    const playlists: PlaylistPreview[] = [];
+    const taskIds: string[] = [];
+    const urlsByTask = new Map<string, string>();
     writer.write({ type: "start-step" });
     for (const [index, url] of urls.entries()) {
       if (signal.aborted) return;
       const toolCallId = `link-${randomBytes(6).toString("hex")}-${index}`;
-      writer.write({ type: "tool-input-available", toolCallId, toolName: "download_video", input: { url, ...downloadOptions } });
+      writer.write({ type: "tool-input-available", toolCallId, toolName: "download_video", input: { url, ...options } });
       try {
-        const output = await startDownload(this.options.sidecarRequest, { url, ...downloadOptions }, this.toolOptions, signal);
+        const output = await startDownload(this.options.sidecarRequest, { url, ...options }, this.toolOptions, signal);
         writer.write({ type: "tool-output-available", toolCallId, output });
-        if ("kind" in output) playlists += 1;
-        else started += 1;
+        if ("kind" in output) {
+          playlists.push(output);
+        } else if (output.taskIds.length === 0) {
+          enqueueFailed.push({ url, error: "加入下载失败" });
+        } else {
+          for (const taskId of output.taskIds) {
+            taskIds.push(taskId);
+            urlsByTask.set(taskId, url);
+          }
+        }
       } catch (error) {
         const errorText = error instanceof Error && error.message ? error.message : "加入下载失败";
         writer.write({ type: "tool-output-error", toolCallId, errorText });
-        failed += 1;
+        enqueueFailed.push({ url, error: errorText });
       }
     }
     writer.write({ type: "finish-step" });
+    if (signal.aborted) return;
+
+    let tasks: TaskSummary[] = [];
+    let timedOut = false;
+    if (taskIds.length > 0) {
+      try {
+        const waited = await waitForDownloads(
+          this.options.sidecarRequest,
+          taskIds,
+          this.options.directDownloadTimeoutSec ?? DIRECT_DOWNLOAD_TIMEOUT_SEC,
+          signal,
+          this.options.downloadWaitPollMs ?? DOWNLOAD_WAIT_POLL_MS,
+        );
+        tasks = waited.tasks;
+        timedOut = waited.timedOut;
+      } catch {
+        if (signal.aborted) return;
+        throw new Error("等待下载失败");
+      }
+    }
+    if (signal.aborted) return;
+
+    const outcome: DirectDownloadOutcome = { enqueueFailed, playlists, tasks, timedOut };
+    if (downloadFailed(outcome) && configured) {
+      await this.continueWithModel(writer, messages, stored, outcome, urlsByTask, signal);
+      return;
+    }
     writer.write({ type: "start-step" });
-    writeText(writer, linkSummary(started, failed, playlists, withNote));
+    writeText(writer, linkSummary(outcome, route.extraUnconfiguredNote));
     writer.write({ type: "finish-step" });
+  }
+
+  private async continueWithModel(
+    writer: UIMessageStreamWriter,
+    messages: UIMessage[],
+    stored: StoredConfig,
+    outcome: DirectDownloadOutcome,
+    urlsByTask: Map<string, string>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const withNote: UIMessage[] = [
+      ...messages,
+      { id: "download-outcome", role: "user", parts: [{ type: "text", text: outcomeNote(outcome, urlsByTask) }] },
+    ];
+    const result = streamText({
+      model: this.resolveModel(stored),
+      system: buildSystemPrompt(this.options.skillText),
+      messages: await convertToModelMessages(withNote, { tools: this.tools, ignoreIncompleteToolCalls: true }),
+      tools: this.tools,
+      stopWhen: stepCountIs(AGENT_CHAT_MAX_STEPS),
+      abortSignal: signal,
+      onError: ({ error }) => {
+        this.options.log?.(`助手回复失败: ${error instanceof Error ? error.name : "error"}`);
+      },
+    });
+    const reader = result.toUIMessageStream({ sendStart: false, sendFinish: false, onError: friendlyStreamError }).getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) writer.write(value);
+    }
   }
 
   private readStored(): StoredConfig {

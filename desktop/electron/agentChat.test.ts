@@ -14,7 +14,7 @@ import {
   createAgentTools,
   createSearchWaiter,
   extractUrls,
-  linkRequest,
+  routeChatTurn,
   summarizeTasks,
   type SecretCodec,
   type SidecarRequest,
@@ -63,6 +63,25 @@ function sseChunks(body: string): Array<Record<string, unknown>> {
   return body.split("\n")
     .filter((line) => line.startsWith("data: ") && line !== "data: [DONE]")
     .map((line) => JSON.parse(line.slice(6)) as Record<string, unknown>);
+}
+
+function completingSidecar(status = "completed", errorCode = "") {
+  const tasks: Array<Record<string, unknown>> = [];
+  return vi.fn<SidecarRequest>(async (method, payload) => {
+    if (method === "download.createTasks") {
+      const [url] = payload.urls as string[];
+      if (url.includes("broken")) throw new Error("没有有效的 URL");
+      const id = `task-${url.replace(/\/$/, "").slice(-1)}`;
+      tasks.push({
+        id, title: url, status, platform: "youtube", file_path: status === "completed" ? `/dl/${id}.mp4` : "",
+        error_code: errorCode, created_at: new Date().toISOString(),
+      });
+      return { taskIds: [id] };
+    }
+    if (method === "app.getSnapshot") return { tasks: [...tasks] };
+    if (method === "download.parseUrls") return { parseId: "p1" };
+    return {};
+  });
 }
 
 describe("extractUrls", () => {
@@ -139,21 +158,17 @@ describe("agent chat loopback endpoint", () => {
   });
 
   it("starts downloads for a links-only message without a model", async () => {
-    const sidecarRequest = vi.fn<SidecarRequest>(async (_method, payload) => {
-      const [url] = payload.urls as string[];
-      if (url.includes("broken")) throw new Error("没有有效的 URL");
-      return { taskIds: [`task-${url.slice(-1)}`] };
-    });
+    const sidecarRequest = completingSidecar();
     const createModel = vi.fn();
     const stream = await post(create(sidecarRequest, { createModel }),
       "https://youtu.be/a\nhttps://example.com/v/b，https://youtu.be/a https://broken.example/x");
     expect(stream.status).toBe(200);
     const body = await stream.text();
     expect(createModel).not.toHaveBeenCalled();
-    expect(sidecarRequest.mock.calls.map(([method, payload]) => [method, payload.urls])).toEqual([
-      ["download.createTasks", ["https://youtu.be/a"]],
-      ["download.createTasks", ["https://example.com/v/b"]],
-      ["download.createTasks", ["https://broken.example/x"]],
+    expect(vi.mocked(sidecarRequest).mock.calls.filter(([method]) => method === "download.createTasks").map(([, payload]) => payload.urls)).toEqual([
+      ["https://youtu.be/a"],
+      ["https://example.com/v/b"],
+      ["https://broken.example/x"],
     ]);
     const chunks = sseChunks(body);
     expect(chunks.filter((chunk) => chunk.type === "tool-input-available")).toEqual([
@@ -166,16 +181,19 @@ describe("agent chat loopback endpoint", () => {
       { url: "https://example.com/v/b", taskIds: ["task-b"] },
     ]);
     expect(chunks.find((chunk) => chunk.type === "tool-output-error")).toMatchObject({ errorText: "没有有效的 URL" });
-    expect(body).toContain("已开始下载 2 个链接");
+    expect(body).toContain("已下载完成 2 个链接");
     expect(body).toContain("有 1 个链接未能加入下载");
   });
 
   it("downloads links in a worded message when no model is configured", async () => {
-    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ taskIds: ["t1"] });
+    const sidecarRequest = completingSidecar();
     const body = await (await post(create(sidecarRequest), "帮我下载这个 https://youtu.be/a 要 720p")).text();
-    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", { urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], expand_playlists: false, login_mode: "auto" });
-    expect(body).toContain("已开始下载 1 个链接");
-    expect(body).toContain("模型配置");
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
+      urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], expand_playlists: false, login_mode: "auto",
+      task_options: { quality: "720p" },
+    });
+    expect(body).toContain("已下载完成 1 个链接");
+    expect(body).not.toContain("模型配置");
   });
 
   it("guides the user when there is no link and no model", async () => {
@@ -188,12 +206,33 @@ describe("agent chat loopback endpoint", () => {
     expect(sidecarRequest).not.toHaveBeenCalled();
   });
 
-  it("keeps using the model for worded messages with links when a model is configured", async () => {
+  it("skips the model for worded download requests when a model is configured", async () => {
+    const sidecarRequest = completingSidecar();
+    const createModel = vi.fn();
+    const chat = create(sidecarRequest, { createModel });
+    chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
+    const helpBody = await (await post(chat, "帮我下载 https://youtu.be/a")).text();
+    expect(createModel).not.toHaveBeenCalled();
+    expect(helpBody).toContain("已下载完成 1 个链接");
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
+      urls: ["https://youtu.be/a"], items: [{ url: "https://youtu.be/a" }], expand_playlists: false, login_mode: "auto",
+    });
+
+    const audioBody = await (await post(chat, "只要音频 https://youtu.be/b")).text();
+    expect(createModel).not.toHaveBeenCalled();
+    expect(audioBody).toContain("已下载完成 1 个链接");
+    expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
+      urls: ["https://youtu.be/b"], items: [{ url: "https://youtu.be/b" }], expand_playlists: false, login_mode: "auto",
+      task_options: { postprocessing: "mp3" },
+    });
+  });
+
+  it("keeps using the model for non-download requests that include a link", async () => {
     const sidecarRequest = vi.fn<SidecarRequest>();
     const model = new MockLanguageModelV3({
       doStream: async () => ({ stream: simulateReadableStream({ chunks: [
         { type: "text-start", id: "x" },
-        { type: "text-delta", id: "x", delta: "要用哪个画质？" },
+        { type: "text-delta", id: "x", delta: "这段视频的要点如下。" },
         { type: "text-end", id: "x" },
         { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
       ] satisfies LanguageModelV3StreamPart[], chunkDelayInMs: null }) }),
@@ -201,16 +240,23 @@ describe("agent chat loopback endpoint", () => {
     const createModel = vi.fn(() => model);
     const chat = create(sidecarRequest, { createModel });
     chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
-    const body = await (await post(chat, "只要音频 https://youtu.be/a")).text();
+    const body = await (await post(chat, "总结这个视频 https://youtu.be/a")).text();
     expect(createModel).toHaveBeenCalledOnce();
-    expect(body).toContain("要用哪个画质？");
+    expect(body).toContain("这段视频的要点如下。");
     expect(sidecarRequest).not.toHaveBeenCalled();
   });
 
   it("downloads with the option line and asks before expanding a playlist", async () => {
-    const sidecarRequest = vi.fn<SidecarRequest>(async (method) => {
+    const tasks: Array<Record<string, unknown>> = [];
+    const sidecarRequest = vi.fn<SidecarRequest>(async (method, payload) => {
       if (method === "download.parseUrls") return { parseId: "p1" };
-      return { taskIds: ["t1"] };
+      if (method === "app.getSnapshot") return { tasks: [...tasks] };
+      if (method === "download.createTasks") {
+        const [url] = payload.urls as string[];
+        tasks.push({ id: "t1", title: url, status: "completed", platform: "youtube", file_path: "/dl/t1.mp4", error_code: "", created_at: new Date().toISOString() });
+        return { taskIds: ["t1"] };
+      }
+      return {};
     });
     const handlers = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
     const chat = create(sidecarRequest, {
@@ -220,7 +266,7 @@ describe("agent chat loopback endpoint", () => {
       },
     });
     const optionBody = await (await post(chat, "https://youtu.be/a\n下载选项：画质 720p，仅音频")).text();
-    expect(optionBody).toContain("已开始下载 1 个链接");
+    expect(optionBody).toContain("已下载完成 1 个链接");
     expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
       urls: ["https://youtu.be/a"],
       items: [{ url: "https://youtu.be/a" }],
@@ -247,14 +293,54 @@ describe("agent chat loopback endpoint", () => {
   });
 
   it("skips the model for links-only messages even when a model is configured", async () => {
-    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ taskIds: ["t1"] });
+    const sidecarRequest = completingSidecar();
     const createModel = vi.fn();
     const chat = create(sidecarRequest, { createModel });
     chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
     const body = await (await post(chat, "  https://youtu.be/a  ")).text();
     expect(createModel).not.toHaveBeenCalled();
-    expect(body).toContain("已开始下载 1 个链接");
+    expect(sidecarRequest).toHaveBeenCalledWith("app.getSnapshot", {});
+    expect(body).toContain("已下载完成 1 个链接");
     expect(body).not.toContain("模型配置");
+  });
+
+  it("calls the model after a direct download fails when a model is configured", async () => {
+    const sidecarRequest = completingSidecar("failed", "network");
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+        { type: "text-start", id: "x" },
+        { type: "text-delta", id: "x", delta: "下载没有完成，我来重试。" },
+        { type: "text-end", id: "x" },
+        { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+      ] satisfies LanguageModelV3StreamPart[], chunkDelayInMs: null }) }),
+    });
+    const createModel = vi.fn(() => model);
+    const chat = create(sidecarRequest, { createModel });
+    chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
+    const body = await (await post(chat, "https://youtu.be/a")).text();
+    expect(createModel).toHaveBeenCalledOnce();
+    expect(body).toContain("下载没有完成，我来重试。");
+    expect(body).not.toContain("已下载完成");
+  });
+
+  it("reports a failed direct download without calling the model when none is configured", async () => {
+    const sidecarRequest = completingSidecar("failed", "network");
+    const createModel = vi.fn();
+    const body = await (await post(create(sidecarRequest, { createModel }), "https://youtu.be/a")).text();
+    expect(createModel).not.toHaveBeenCalled();
+    expect(body).toContain("有 1 个下载没有完成");
+    expect(body).not.toContain("已下载完成");
+  });
+
+  it("says a download is still running when the wait times out", async () => {
+    const sidecarRequest = completingSidecar("downloading");
+    const createModel = vi.fn();
+    const chat = create(sidecarRequest, { createModel, directDownloadTimeoutSec: 0 });
+    chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
+    const body = await (await post(chat, "https://youtu.be/a")).text();
+    expect(createModel).not.toHaveBeenCalled();
+    expect(body).toContain("下载仍在进行");
+    expect(body).not.toContain("已下载完成");
   });
 
   it("streams a multi-step reply that calls Sidecar through a tool", async () => {
@@ -455,16 +541,28 @@ describe("agent tools", () => {
     ]);
   });
 
-  it("treats a generated option line as a links-only download request", () => {
-    expect(linkRequest("https://youtu.be/a\n下载选项：画质 1080p，仅音频，字幕")).toEqual({
-      urls: ["https://youtu.be/a"],
-      options: { quality: "1080p", audio_only: true, download_subtitles: true },
+  it("routes download-of-links requests without the model", () => {
+    expect(routeChatTurn("https://youtu.be/a\n下载选项：画质 1080p，仅音频，字幕", true)).toEqual({
+      kind: "direct-download",
+      request: { urls: ["https://youtu.be/a"], options: { quality: "1080p", audio_only: true, download_subtitles: true } },
+      extraUnconfiguredNote: false,
     });
-    expect(linkRequest("只要音频 https://youtu.be/a")).toBeNull();
+    expect(routeChatTurn("帮我下载这个 https://youtu.be/a 要 720p", true)).toEqual({
+      kind: "direct-download",
+      request: { urls: ["https://youtu.be/a"], options: { quality: "720p" } },
+      extraUnconfiguredNote: false,
+    });
+    expect(routeChatTurn("只要音频 https://youtu.be/a", true)).toEqual({
+      kind: "direct-download",
+      request: { urls: ["https://youtu.be/a"], options: { audio_only: true } },
+      extraUnconfiguredNote: false,
+    });
+    expect(routeChatTurn("总结这个视频 https://youtu.be/a", true)).toEqual({ kind: "model" });
+    expect(routeChatTurn("你好", false)).toEqual({ kind: "need-model" });
   });
 
   it("starts a Douyin link with the same auto login mode as the add flow", async () => {
-    const sidecarRequest = vi.fn<SidecarRequest>().mockResolvedValue({ taskIds: ["t-dy"] });
+    const sidecarRequest = completingSidecar();
     const body = await (await post(create(sidecarRequest), "https://www.douyin.com/video/7663374925163465990")).text();
     expect(sidecarRequest).toHaveBeenCalledWith("download.createTasks", {
       urls: ["https://www.douyin.com/video/7663374925163465990"],
@@ -472,7 +570,7 @@ describe("agent tools", () => {
       expand_playlists: false,
       login_mode: "auto",
     });
-    expect(body).toContain("已开始下载 1 个链接");
+    expect(body).toContain("已下载完成 1 个链接");
   });
 
   it("returns playlist entries instead of creating every task", async () => {
