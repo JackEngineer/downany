@@ -50,9 +50,10 @@ const DOWNLOAD_FILLERS = [
   "请", "帮我", "帮忙", "下载", "下一下", "把", "这个", "一下", "视频", "要", "我", "给",
   "please", "download", "this", "the", "video", "link",
 ] as const;
-const AUDIO_ONLY_PHRASES = ["只要音频", "仅音频", "audio only", "mp3"] as const;
+const AUDIO_ONLY_PHRASES = ["只要音频", "仅音频", "audio only", "播客", "mp3"] as const;
 const SUBTITLE_PHRASES = ["字幕", "subtitles"] as const;
-const QUALITY_PHRASES = ["画质", "best", "1080p", "720p", "480p", "360p"] as const;
+const QUALITY_PHRASES = ["最高画质", "画质", "原画", "best", "1080p", "720p", "480p", "360p"] as const;
+const NEGATION_BEFORE = /(?:不要|不用|无需|不需要|别|without|no)\s*$/i;
 const DOWNLOAD_OPTION_PHRASES = [...AUDIO_ONLY_PHRASES, ...SUBTITLE_PHRASES, ...QUALITY_PHRASES];
 const QUALITY_TOKEN = /\b(best|1080p|720p|480p|360p)\b/i;
 
@@ -130,22 +131,25 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function summarizeTasks(snapshot: unknown): TaskSummary[] {
+function collectTaskSummaries(snapshot: unknown, limit?: number): TaskSummary[] {
   const tasks = (snapshot as { tasks?: unknown } | null)?.tasks;
   if (!Array.isArray(tasks)) return [];
-  return (tasks as SnapshotTask[])
+  const listed = (tasks as SnapshotTask[])
     .filter((task) => typeof task?.id === "string")
     .map((task, index) => ({ task, index, created: Date.parse(text(task.created_at)) || 0 }))
-    .sort((a, b) => b.created - a.created || b.index - a.index)
-    .slice(0, MAX_LISTED_TASKS)
-    .map(({ task }) => ({
-      id: text(task.id),
-      title: text(task.title),
-      status: text(task.status),
-      platform: text(task.platform),
-      file_path: text(task.file_path),
-      error_code: text(task.error_code),
-    }));
+    .sort((a, b) => b.created - a.created || b.index - a.index);
+  return (limit === undefined ? listed : listed.slice(0, limit)).map(({ task }) => ({
+    id: text(task.id),
+    title: text(task.title),
+    status: text(task.status),
+    platform: text(task.platform),
+    file_path: text(task.file_path),
+    error_code: text(task.error_code),
+  }));
+}
+
+export function summarizeTasks(snapshot: unknown): TaskSummary[] {
+  return collectTaskSummaries(snapshot, MAX_LISTED_TASKS);
 }
 
 function splitConcatenatedUrls(value: string): string[] {
@@ -180,7 +184,7 @@ async function waitForDownloads(
   const wanted = taskIds?.length ? new Set(taskIds) : null;
   while (true) {
     if (signal?.aborted) throw new Error("等待下载已取消");
-    const listed = summarizeTasks(await sidecarRequest("app.getSnapshot", {}));
+    const listed = collectTaskSummaries(await sidecarRequest("app.getSnapshot", {}));
     const watched = wanted ? listed.filter((task) => wanted.has(task.id)) : listed;
     const missing = wanted ? [...wanted].filter((id) => !watched.some((task) => task.id === id)) : [];
     const active = watched.filter((task) => ACTIVE_TASK_STATUSES.has(task.status));
@@ -228,6 +232,7 @@ function stripPhrases(value: string, phrases: readonly string[]): string {
 function parseQuality(value: string): DownloadOptions["quality"] | undefined {
   const token = value.match(QUALITY_TOKEN)?.[1]?.toLowerCase();
   if (token === "best" || token === "1080p" || token === "720p" || token === "480p" || token === "360p") return token;
+  if (value.includes("最高画质") || value.includes("原画")) return "best";
   return undefined;
 }
 
@@ -240,6 +245,20 @@ function phrasePresent(value: string, phrase: string): boolean {
   return value.includes(phrase);
 }
 
+function phraseWanted(value: string, phrase: string): boolean {
+  if (!phrasePresent(value, phrase)) return false;
+  const haystack = value.toLowerCase();
+  const needle = phrase.toLowerCase();
+  let from = 0;
+  while (from < haystack.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index < 0) break;
+    if (!NEGATION_BEFORE.test(value.slice(Math.max(0, index - 12), index))) return true;
+    from = index + needle.length;
+  }
+  return false;
+}
+
 function parseDownloadOptions(value: string): DownloadOptions {
   const options: DownloadOptions = {};
   const urls = extractUrls(value);
@@ -248,8 +267,8 @@ function parseDownloadOptions(value: string): DownloadOptions {
   const raw = optionLine?.match(OPTION_LINE)?.[1] ?? rest;
   const quality = parseQuality(raw);
   if (quality) options.quality = quality;
-  if (AUDIO_ONLY_PHRASES.some((phrase) => phrasePresent(raw, phrase))) options.audio_only = true;
-  if (SUBTITLE_PHRASES.some((phrase) => phrasePresent(raw, phrase))) options.download_subtitles = true;
+  if (AUDIO_ONLY_PHRASES.some((phrase) => phraseWanted(raw, phrase))) options.audio_only = true;
+  if (SUBTITLE_PHRASES.some((phrase) => phraseWanted(raw, phrase))) options.download_subtitles = true;
   return options;
 }
 
@@ -301,7 +320,15 @@ function outcomeNote(outcome: DirectDownloadOutcome, urlsByTask: Map<string, str
 
 export type DownloadToolOutput = { url: string; taskIds: string[] };
 export type PlaylistEntryPreview = { index: number; title: string; url: string; available: boolean };
-export type PlaylistPreview = { kind: "playlist"; url: string; title: string; entries: PlaylistEntryPreview[] };
+export type PlaylistPreview = {
+  kind: "playlist";
+  url: string;
+  title: string;
+  entries: PlaylistEntryPreview[];
+  quality?: DownloadOptions["quality"];
+  audio_only?: boolean;
+  download_subtitles?: boolean;
+};
 export type DownloadResult = DownloadToolOutput | PlaylistPreview;
 
 export type DirectDownloadOutcome = {
@@ -388,7 +415,14 @@ async function startDownload(
   if (!/^https?:\/\//i.test(url)) throw new Error("仅支持 http(s) 链接");
   if (looksLikePlaylistUrl(url)) {
     const preview = await inspectPlaylist(sidecarRequest, toolOptions, url, signal);
-    if (preview) return preview;
+    if (preview) {
+      return {
+        ...preview,
+        ...(quality ? { quality } : {}),
+        ...(audio_only ? { audio_only: true } : {}),
+        ...(download_subtitles ? { download_subtitles: true } : {}),
+      };
+    }
   }
   const taskOptions: Record<string, unknown> = {};
   if (quality) taskOptions.quality = quality;

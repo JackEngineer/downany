@@ -454,4 +454,5 @@ export const en = {
   "workbench.toggleDrawer": "Tasks & Views",
   "workbench.hideDrawer": "Hide sidebar",
   "chat.download.added": "Added to downloads",
+  "chat.download.done": "Download finished",
 } satisfies Record<MessageKey, string>;

@@ -24,7 +24,7 @@ import { pathToFileURL } from "node:url";
 
 import type * as http from "node:http";
 
-  import {
+import {
   BRIDGE_HOST,
   BRIDGE_PORT,
   startBridgeServer,
@@ -92,6 +92,7 @@ const LOCAL_THUMB_SCHEME = "downany-thumb";
 
 let mediaWorkbench: MediaWorkbench | undefined;
 let agentChat: AgentChatService | undefined;
+const sidecarEventListeners = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "downany-media", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -765,6 +766,9 @@ async function startSidecar(): Promise<void> {
     }
   });
   sidecar.on("event", (event: { event: string; payload: Record<string, unknown> }) => {
+    for (const listener of [...sidecarEventListeners]) {
+      try { listener(event); } catch { /* 助手订阅失败不影响任务进度转发 */ }
+    }
     const name = event.event;
     if (name === "task.progress") {
       taskProgressRelay.enqueue(event);
@@ -958,10 +962,8 @@ function registerIpc(): void {
       return sidecar.request(method, payload);
     },
     onSidecarEvent: (handler) => {
-      const target = sidecar;
-      if (!target) return () => undefined;
-      target.on("event", handler);
-      return () => { target.off("event", handler); };
+      sidecarEventListeners.add(handler);
+      return () => { sidecarEventListeners.delete(handler); };
     },
     openPath: async (target, reveal) => {
       if (reveal) {

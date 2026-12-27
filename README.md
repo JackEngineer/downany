@@ -154,10 +154,10 @@ Electron Main 管理 Sidecar，Renderer 只经 preload IPC 发起操作。Sideca
 Python（仓库根）：
 
 ```bash
-venv/bin/python -m pytest tests/core tests/data tests/sidecar tests/cli -q
+venv/bin/python -m pytest tests/core tests/data tests/sidecar tests/cli tests/harness -q
 ```
 
-Windows 对应 `.\venv\Scripts\python.exe -m pytest tests/core tests/data tests/sidecar tests/cli -q`。
+Windows 对应 `.\venv\Scripts\python.exe -m pytest tests/core tests/data tests/sidecar tests/cli tests/harness -q`。
 
 桌面端（`desktop/`）：
 

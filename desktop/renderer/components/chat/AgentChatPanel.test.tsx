@@ -92,6 +92,30 @@ describe("AgentChatPanel", () => {
     })));
   });
 
+  it("keeps download options when starting selected playlist items", async () => {
+    fetchMock.mockResolvedValue(sse([
+      { type: "start" },
+      { type: "start-step" },
+      { type: "tool-input-available", toolCallId: "c1", toolName: "download_video", input: { url: "https://www.youtube.com/playlist?list=PL1", quality: "720p" } },
+      { type: "tool-output-available", toolCallId: "c1", output: { kind: "playlist", url: "https://www.youtube.com/playlist?list=PL1", title: "旅行合集", quality: "720p", audio_only: true, entries: [
+        { index: 1, title: "第一集", url: "https://youtu.be/one", available: true },
+      ] } },
+      { type: "finish-step" },
+      { type: "finish" },
+    ]));
+    render(<AgentChatPanel />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "给助手发消息" }), { target: { value: "720p 只要音频 https://www.youtube.com/playlist?list=PL1" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(await screen.findByText("旅行合集")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下载所选" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("download.createTasks", expect.objectContaining({
+      urls: ["https://youtu.be/one"],
+      expand_playlists: false,
+      login_mode: "auto",
+      task_options: { quality: "720p", postprocessing: "mp3" },
+    })));
+  });
+
   it("shows live status for tasks started by the download tool", async () => {
     useAppStore.setState({ tasks: [taskFixture({ id: "t1", title: "旅行视频", status: "downloading", progress: 42.7 })] });
     fetchMock.mockResolvedValue(sse([
@@ -116,6 +140,7 @@ describe("AgentChatPanel", () => {
     expect(within(card).queryByRole("button", { name: "在文件夹中显示" })).not.toBeInTheDocument();
 
     act(() => useAppStore.setState({ tasks: [taskFixture({ id: "t1", title: "旅行视频", status: "completed", progress: 100, file_path: "/safe/trip.mp4" })] }));
+    expect(document.querySelector('[data-tool="download_video"]')).toHaveTextContent("下载完成");
     expect(card).toHaveTextContent("已完成");
     fireEvent.click(within(card).getByRole("button", { name: "在文件夹中显示" }));
     expect(showItemInFolder).toHaveBeenCalledWith("/safe/trip.mp4");

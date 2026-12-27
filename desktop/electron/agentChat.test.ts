@@ -12,6 +12,7 @@ import {
   AgentChatService,
   buildSystemPrompt,
   createAgentTools,
+  createParseWaiter,
   createSearchWaiter,
   extractUrls,
   routeChatTurn,
@@ -304,6 +305,24 @@ describe("agent chat loopback endpoint", () => {
     expect(body).not.toContain("模型配置");
   });
 
+  it("calls the model when a direct download cannot be queued and a model is configured", async () => {
+    const sidecarRequest = completingSidecar();
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+        { type: "text-start", id: "x" },
+        { type: "text-delta", id: "x", delta: "这个链接没有加入下载，请换一个再试。" },
+        { type: "text-end", id: "x" },
+        { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+      ] satisfies LanguageModelV3StreamPart[], chunkDelayInMs: null }) }),
+    });
+    const createModel = vi.fn(() => model);
+    const chat = create(sidecarRequest, { createModel });
+    chat.saveConfig({ baseUrl: "https://api.example.com/v1", model: "gpt-test" });
+    const body = await (await post(chat, "https://broken.example/x")).text();
+    expect(createModel).toHaveBeenCalledOnce();
+    expect(body).toContain("这个链接没有加入下载，请换一个再试。");
+  });
+
   it("calls the model after a direct download fails when a model is configured", async () => {
     const sidecarRequest = completingSidecar("failed", "network");
     const model = new MockLanguageModelV3({
@@ -557,6 +576,17 @@ describe("agent tools", () => {
       request: { urls: ["https://youtu.be/a"], options: { audio_only: true } },
       extraUnconfiguredNote: false,
     });
+    expect(routeChatTurn("最高画质 播客 https://youtu.be/a 字幕", true)).toEqual({
+      kind: "direct-download",
+      request: { urls: ["https://youtu.be/a"], options: { quality: "best", audio_only: true, download_subtitles: true } },
+      extraUnconfiguredNote: false,
+    });
+    expect(routeChatTurn("不要字幕 https://youtu.be/a", true)).toEqual({ kind: "model" });
+    expect(routeChatTurn("不要字幕 https://youtu.be/a", false)).toEqual({
+      kind: "direct-download",
+      request: { urls: ["https://youtu.be/a"], options: {} },
+      extraUnconfiguredNote: true,
+    });
     expect(routeChatTurn("总结这个视频 https://youtu.be/a", true)).toEqual({ kind: "model" });
     expect(routeChatTurn("你好", false)).toEqual({ kind: "need-model" });
   });
@@ -585,7 +615,7 @@ describe("agent tools", () => {
         ],
       }),
     });
-    await expect(tools.download_video.execute!({ url: "https://www.youtube.com/playlist?list=PL1" }, toolOptions)).resolves.toEqual({
+    await expect(tools.download_video.execute!({ url: "https://www.youtube.com/playlist?list=PL1", quality: "720p", audio_only: true }, toolOptions)).resolves.toEqual({
       kind: "playlist",
       url: "https://www.youtube.com/playlist?list=PL1",
       title: "旅行合集",
@@ -593,6 +623,8 @@ describe("agent tools", () => {
         { index: 1, title: "第一集", url: "https://youtu.be/one", available: true },
         { index: 2, title: "第二集", url: "https://youtu.be/two", available: false },
       ],
+      quality: "720p",
+      audio_only: true,
     });
     expect(sidecarRequest).toHaveBeenCalledWith("download.parseUrls", { urls: ["https://www.youtube.com/playlist?list=PL1"], allow_playlist: true, login_mode: "auto" });
   });
@@ -640,6 +672,34 @@ describe("agent tools", () => {
     expect(summarizeTasks({
       tasks: [{ id: "t1", title: "v", status: "failed", platform: "youtube", file_path: "", error_code: "need_login", created_at: "2026-01-01T00:00:00.000Z" }],
     })).toEqual([{ id: "t1", title: "v", status: "failed", platform: "youtube", file_path: "", error_code: "need_login" }]);
+  });
+
+  it("resolves a parse waiter for a result that arrived before wait started", async () => {
+    const handlers = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
+    const wait = createParseWaiter((handler) => {
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    });
+    for (const handler of [...handlers]) {
+      handler({ event: "download.parseResult", payload: { parseId: "early-1", ok: true, entries: [] } });
+    }
+    await expect(wait("early-1", 200)).resolves.toEqual({ parseId: "early-1", ok: true, entries: [] });
+  });
+
+  it("waits for a watched task even when it is outside the 30 most recent tasks", async () => {
+    const older = { id: "old", title: "旧任务", status: "downloading", platform: "youtube", file_path: "", created_at: "2026-01-01T00:00:00.000Z" };
+    const newer = Array.from({ length: 30 }, (_, i) => ({
+      id: `n${i}`, title: `新${i}`, status: "completed", platform: "youtube", file_path: `/v/${i}.mp4`,
+      created_at: new Date(2026, 1, 1, 0, i).toISOString(),
+    }));
+    const sidecarRequest = vi.fn<SidecarRequest>()
+      .mockResolvedValueOnce({ tasks: [older, ...newer] })
+      .mockResolvedValueOnce({ tasks: [{ ...older, status: "completed", file_path: "/dl/old.mp4" }, ...newer] });
+    const tools = createAgentTools(sidecarRequest);
+    await expect(tools.wait_for_downloads.execute!({ taskIds: ["old"], timeoutSec: 2 }, toolOptions)).resolves.toMatchObject({
+      timedOut: false,
+      tasks: [{ id: "old", status: "completed", file_path: "/dl/old.mp4" }],
+    });
   });
 
   it("waits until watched downloads leave the active statuses", async () => {

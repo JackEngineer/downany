@@ -89,9 +89,24 @@ function downloadOutput(part: ToolPart): { url: string; taskIds: string[] } | nu
 
 type PlaylistEntry = { index: number; title: string; url: string; available: boolean };
 
-function playlistOutput(part: ToolPart): { title: string; entries: PlaylistEntry[] } | null {
+type PlaylistChoice = {
+  title: string;
+  entries: PlaylistEntry[];
+  quality?: string;
+  audio_only?: boolean;
+  download_subtitles?: boolean;
+};
+
+function playlistOutput(part: ToolPart): PlaylistChoice | null {
   if (getToolName(part) !== "download_video" || part.state !== "output-available") return null;
-  const output = part.output as { kind?: unknown; title?: unknown; entries?: unknown } | null;
+  const output = part.output as {
+    kind?: unknown;
+    title?: unknown;
+    entries?: unknown;
+    quality?: unknown;
+    audio_only?: unknown;
+    download_subtitles?: unknown;
+  } | null;
   if (output?.kind !== "playlist" || !Array.isArray(output.entries)) return null;
   const entries = output.entries.flatMap((item, index) => {
     if (!item || typeof item !== "object") return [];
@@ -104,10 +119,26 @@ function playlistOutput(part: ToolPart): { title: string; entries: PlaylistEntry
       available: entry.available !== false,
     }];
   });
-  return entries.length ? { title: typeof output.title === "string" ? output.title : "", entries } : null;
+  if (!entries.length) return null;
+  return {
+    title: typeof output.title === "string" ? output.title : "",
+    entries,
+    ...(typeof output.quality === "string" && output.quality ? { quality: output.quality } : {}),
+    ...(output.audio_only === true ? { audio_only: true } : {}),
+    ...(output.download_subtitles === true ? { download_subtitles: true } : {}),
+  };
 }
 
-function PlaylistPicker({ title, entries, locale }: { title: string; entries: PlaylistEntry[]; locale: Locale }) {
+function playlistTaskOptions(choice: PlaylistChoice): Record<string, unknown> | undefined {
+  const options: Record<string, unknown> = {};
+  if (choice.quality) options.quality = choice.quality;
+  if (choice.audio_only) options.postprocessing = "mp3";
+  if (choice.download_subtitles) options.download_subtitles = true;
+  return Object.keys(options).length ? options : undefined;
+}
+
+function PlaylistPicker({ choice, locale }: { choice: PlaylistChoice; locale: Locale }) {
+  const { title, entries } = choice;
   const [selected, setSelected] = useState(() => new Set(entries.filter((entry) => entry.available).map((entry) => entry.url)));
   const [taskIds, setTaskIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -125,6 +156,7 @@ function PlaylistPicker({ title, entries, locale }: { title: string; entries: Pl
     setBusy(true);
     try {
       const groupId = `g-${Date.now()}`;
+      const taskOptions = playlistTaskOptions(choice);
       const created = await window.api.request("download.createTasks", {
         urls: chosen.map((entry) => entry.url),
         expand_playlists: false,
@@ -136,6 +168,7 @@ function PlaylistPicker({ title, entries, locale }: { title: string; entries: Pl
           group_title: title,
           playlist_index: entry.index,
         })),
+        ...(taskOptions ? { task_options: taskOptions } : {}),
       }) as { taskIds?: unknown };
       const ids = Array.isArray(created?.taskIds) ? created.taskIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
       setTaskIds(ids);
@@ -214,22 +247,43 @@ function DownloadTasks({ url, taskIds, locale }: { url: string; taskIds: string[
   );
 }
 
+function downloadHeadState(taskIds: string[], tasks: TaskSnapshot[], locale: Locale): { tone: ToolTone; label: string } {
+  const matched = taskIds.map((id) => tasks.find((task) => task.id === id));
+  if (matched.some((task) => !task || task.status === "pending" || task.status === "downloading" || task.status === "paused")) {
+    return { tone: "running", label: t("chat.download.added", locale) };
+  }
+  if (matched.some((task) => task?.status === "failed")) {
+    return { tone: "failed", label: t("chat.tool.failed", locale) };
+  }
+  if (matched.every((task) => task?.status === "completed")) {
+    return { tone: "done", label: t("chat.download.done", locale) };
+  }
+  return { tone: "done", label: t("chat.download.added", locale) };
+}
+
 function ToolCard({ part, locale }: { part: ToolPart; locale: Locale }) {
   const name = getToolName(part);
   const key = `chat.tool.${name}`;
   const label = t(key, locale) === key ? name : t(key, locale);
-  const tone = toolTone(part);
   const download = downloadOutput(part);
   const playlist = playlistOutput(part);
+  const tasks = useAppStore((s) => s.tasks);
+  const downloadState = download ? downloadHeadState(download.taskIds, tasks, locale) : null;
+  const tone = downloadState?.tone ?? toolTone(part);
   const result = download || playlist ? "" : compactResult(part);
+  const stateLabel = playlist
+    ? t("chat.playlist.pick", locale)
+    : downloadState
+      ? downloadState.label
+      : t(`chat.tool.${tone}`, locale);
   return (
     <div className={`agent-chat-tool agent-chat-tool--${tone}`} data-tool={name}>
       <div className="agent-chat-tool__head">
         <span className="agent-chat-tool__dot" aria-hidden="true" />
         <span className="agent-chat-tool__name">{label}</span>
-        <span className="agent-chat-tool__state">{t(playlist ? "chat.playlist.pick" : download ? "chat.download.added" : `chat.tool.${tone}`, locale)}</span>
+        <span className="agent-chat-tool__state">{stateLabel}</span>
       </div>
-      {playlist && <PlaylistPicker title={playlist.title} entries={playlist.entries} locale={locale} />}
+      {playlist && <PlaylistPicker choice={playlist} locale={locale} />}
       {download && <DownloadTasks url={download.url} taskIds={download.taskIds} locale={locale} />}
       {result && (
         <details className="agent-chat-tool__details" open={tone === "failed"}>

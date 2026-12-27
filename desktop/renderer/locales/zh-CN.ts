@@ -452,6 +452,7 @@ export const zhCN = {
   "workbench.toggleDrawer": "任务与视图",
   "workbench.hideDrawer": "收起侧栏",
   "chat.download.added": "已加入下载",
+  "chat.download.done": "下载完成",
 } as const;
 
 export type MessageKey = keyof typeof zhCN;
