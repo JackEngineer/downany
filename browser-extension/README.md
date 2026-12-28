@@ -97,3 +97,7 @@ Firefox 对 Manifest V3 的支持因版本而异；开发调试可用临时加�
 ## 0.9.3 本地候选
 
 显示实际插件 / 桌面 / 下载服务版本，持久保存安全回执，提供进度、原任务重试和成品定位。原生 Chrome 尚需用户重载并检查本地网络权限；构建 ZIP 不代表已加载版本改变。验证范围见 [Mac 连接恢复记录](../docs/acceptance/v0.3.3-macos-connection-recovery.md)。
+
+### Current / 汇流 品牌资源
+
+弹窗和安装引导共用桌面端 `design-system/tokens.css` 与 `assets/brand/current-mark.webp`，随系统外观切换。Chrome 工具栏和通知的 PNG 来自桌面端 `assets/brand/current-app-icon.png`。品牌资产更新后，使用已安装 **ImageMagick 7** 的环境执行 `bash scripts/sync_extension_brand.sh`，再运行 `node --test browser-extension/brand.test.js scripts/build_chrome_extension_zip.test.mjs`。

@@ -1,0 +1,202 @@
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --gray-1000: #0b0d10;
+  --gray-950: #101318;
+  --gray-900: #15191f;
+  --gray-850: #1b2027;
+  --gray-700: #343a45;
+  --gray-500: #89919d;
+  --gray-300: #c5cad2;
+  --gray-100: #f4f6f8;
+  --blue-500: #5b7cfa;
+  --green-500: #5fcb72;
+  --amber-500: #d8a54b;
+  --red-500: #e56d73;
+
+  --color-surface-window: #1e1e1e;
+  --color-surface-chrome: rgba(30, 30, 30, 0.9);
+  --color-surface-raised: #2c2c2e;
+  --color-surface-control: rgba(255, 255, 255, 0.06);
+  --color-surface-control-hover: rgba(255, 255, 255, 0.1);
+  --color-surface-control-pressed: rgba(255, 255, 255, 0.14);
+  --color-text-primary: #f5f5f7;
+  --color-text-secondary: #a1a1a6;
+  --color-text-tertiary: #8e8e93;
+  --color-text-on-media: rgba(255, 255, 255, 0.94);
+  --color-text-on-media-secondary: rgba(255, 255, 255, 0.66);
+  --color-text-on-media-tertiary: rgba(255, 255, 255, 0.42);
+  --color-stroke-subtle: #38383a;
+  --color-stroke-strong: #48484a;
+  --color-accent: #f08c6e;
+  --color-accent-hover: #f5a48c;
+  --color-accent-soft: rgba(240, 140, 110, 0.16);
+  --color-text-on-accent: #1c1410;
+  --color-success: #79c59b;
+  --color-warning: #e7bc70;
+  --color-danger: #e69a8e;
+  --color-focus-ring: #8bc9ff;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --gray-1000: #0b0d10;
+  --gray-950: #101318;
+  --gray-900: #15191f;
+  --gray-850: #1b2027;
+  --gray-700: #343a45;
+  --gray-500: #89919d;
+  --gray-300: #c5cad2;
+  --gray-100: #f4f6f8;
+  --blue-500: #5b7cfa;
+  --green-500: #5fcb72;
+  --amber-500: #d8a54b;
+  --red-500: #e56d73;
+
+  --color-surface-window: #ffffff;
+  --color-surface-chrome: rgba(246, 246, 246, 0.92);
+  --color-surface-raised: #ffffff;
+  --color-surface-control: rgba(0, 0, 0, 0.04);
+  --color-surface-control-hover: rgba(0, 0, 0, 0.07);
+  --color-surface-control-pressed: rgba(0, 0, 0, 0.1);
+  --color-text-primary: #1d1d1f;
+  --color-text-secondary: #6e6e73;
+  --color-text-tertiary: #77777c;
+  --color-text-on-media: rgba(255, 255, 255, 0.94);
+  --color-text-on-media-secondary: rgba(255, 255, 255, 0.66);
+  --color-text-on-media-tertiary: rgba(255, 255, 255, 0.42);
+  --color-stroke-subtle: #e5e5e7;
+  --color-stroke-strong: #d2d2d7;
+  --color-accent: #c84f34;
+  --color-accent-hover: #b8442c;
+  --color-accent-soft: #fae9e2;
+  --color-text-on-accent: #ffffff;
+  --color-success: #2b8a5a;
+  --color-warning: #9a6516;
+  --color-danger: #b04a40;
+  --color-focus-ring: #237cbd;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --gray-1000: #0b0d10;
+    --gray-950: #101318;
+    --gray-900: #15191f;
+    --gray-850: #1b2027;
+    --gray-700: #343a45;
+    --gray-500: #89919d;
+    --gray-300: #c5cad2;
+    --gray-100: #f4f6f8;
+    --blue-500: #5b7cfa;
+    --green-500: #5fcb72;
+    --amber-500: #d8a54b;
+    --red-500: #e56d73;
+
+    --color-surface-window: #ffffff;
+    --color-surface-chrome: rgba(246, 246, 246, 0.92);
+    --color-surface-raised: #ffffff;
+    --color-surface-control: rgba(0, 0, 0, 0.04);
+    --color-surface-control-hover: rgba(0, 0, 0, 0.07);
+    --color-surface-control-pressed: rgba(0, 0, 0, 0.1);
+    --color-text-primary: #1d1d1f;
+    --color-text-secondary: #6e6e73;
+    --color-text-tertiary: #77777c;
+    --color-text-on-media: rgba(255, 255, 255, 0.94);
+    --color-text-on-media-secondary: rgba(255, 255, 255, 0.66);
+    --color-text-on-media-tertiary: rgba(255, 255, 255, 0.42);
+    --color-stroke-subtle: #e5e5e7;
+    --color-stroke-strong: #d2d2d7;
+    --color-accent: #c84f34;
+    --color-accent-hover: #b8442c;
+    --color-accent-soft: #fae9e2;
+    --color-text-on-accent: #ffffff;
+    --color-success: #2b8a5a;
+    --color-warning: #9a6516;
+    --color-danger: #b04a40;
+    --color-focus-ring: #237cbd;
+  }
+}
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", "Noto Sans SC",
+    sans-serif;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --radius-small: 6px;
+  --radius-button: 6px;
+  --radius-control: 8px;
+  --radius-banner: 10px;
+  --radius-popover: 12px;
+  --radius-dialog: 14px;
+  --control-height-small: 28px;
+  --control-height: 32px;
+  --motion-fast: 120ms;
+  --motion-normal: 180ms;
+  --motion-slow: 240ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --material-task-glass-width: 58%;
+  --material-task-glass-blur: 40px;
+  --material-task-glass-saturate: 1.2;
+  --material-task-glass-tint-dark: rgba(15, 17, 20, 0.34);
+  --material-task-glass-tint-medium: rgba(15, 17, 20, 0.42);
+  --material-task-glass-tint-light: rgba(15, 17, 20, 0.5);
+  --material-task-glass-tint-weak-dark: rgba(15, 17, 20, 0.38);
+  --material-task-glass-tint-weak-medium: rgba(15, 17, 20, 0.46);
+  --material-task-glass-tint-weak-light: rgba(15, 17, 20, 0.54);
+  --material-task-glass-tint: var(--material-task-glass-tint-medium);
+  --material-task-glass-lift: rgba(255, 255, 255, 0.025);
+  --material-task-glass-fallback: rgba(15, 17, 20, 0.9);
+  --material-task-glass-feather: 108px;
+  --material-task-ambient-weak-blur: 22px;
+  --material-task-ambient-weak-brightness: 0.62;
+  --material-task-ambient-weak-saturate: 0.88;
+  --material-task-ambient-weak-scale: 1.08;
+  --material-task-focus-width: 48%;
+  --material-task-focus-feather: 88px;
+  --material-task-shade: rgba(0, 0, 0, 0.09);
+  --material-task-progress-track: rgba(255, 255, 255, 0.12);
+  --material-action-glass-blur: 24px;
+  --material-action-glass-fill: rgba(255, 255, 255, 0.1);
+  --material-action-glass-stroke: rgba(255, 255, 255, 0.14);
+  --material-action-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --material-action-media-fill: rgba(12, 15, 19, 0.68);
+  --material-action-media-fill-hover: rgba(12, 15, 19, 0.82);
+  --material-action-media-fill-pressed: rgba(12, 15, 19, 0.9);
+  --material-action-media-fill-opaque: #181c22;
+  --material-action-media-fill-opaque-hover: #202630;
+  --material-action-media-fill-opaque-pressed: #11151a;
+  --material-action-media-stroke: rgba(255, 255, 255, 0.3);
+  --material-action-media-stroke-focus: rgba(255, 255, 255, 0.48);
+  --material-action-media-text: rgba(255, 255, 255, 0.96);
+  --material-action-media-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --material-action-media-focus-inner: #0b0d10;
+  --material-action-media-focus-outer: #2f86cc;
+  --elevation-overlay: 0 14px 36px rgba(0, 0, 0, 0.32);
+  --material-media-placeholder-start: #252b34;
+  --material-media-placeholder-middle: #11151a;
+  --material-media-placeholder-end: #303844;
+
+  /* 迁移期间兼容现有页面；组件完成迁移后单独删除。 */
+  --bg: var(--color-surface-window);
+  --panel: var(--color-surface-control);
+  --panel-solid: var(--color-surface-raised);
+  --text: var(--color-text-primary);
+  --muted: var(--color-text-secondary);
+  --line: var(--color-stroke-subtle);
+  --accent: var(--color-accent);
+  --accent-soft: var(--color-accent-soft);
+  --danger: var(--color-danger);
+  --hover: var(--color-surface-control-hover);
+  --success: var(--color-success);
+  --warning: var(--color-warning);
+  --focus-ring: var(--color-focus-ring);
+}

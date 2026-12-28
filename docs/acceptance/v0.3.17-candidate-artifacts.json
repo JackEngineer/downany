@@ -1,6 +1,6 @@
 {
   "version": "0.3.17",
-  "extensionVersion": "0.9.4",
+  "extensionVersion": "0.9.5",
   "installers": {
     "macos-arm64": null,
     "windows-x64": null
