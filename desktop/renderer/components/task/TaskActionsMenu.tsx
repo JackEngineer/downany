@@ -211,6 +211,7 @@ export function buildTaskContextTemplate(
     items.push(
       { id: "open", label: t("action.open", locale) },
       { id: "reveal", label: t("action.reveal", locale) },
+      { id: "harness", label: t("action.runHarness", locale) },
     );
   }
   if (status === "failed") {
@@ -273,6 +274,8 @@ export async function dispatchTaskAction(
       return commands.open();
     case "reveal":
       return commands.reveal();
+    case "harness":
+      return commands.runHarnessPostProcess();
     default:
       if (actionId.startsWith("pp:")) {
         return commands.update({ postprocessing: actionId.slice(3) });

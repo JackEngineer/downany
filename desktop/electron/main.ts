@@ -9,9 +9,12 @@ import {
   nativeTheme,
   net,
   protocol,
+  safeStorage,
   session,
   shell,
 } from "electron";
+import { AgentChatService, type AgentChatConfigInput } from "./agentChat";
+import { assistantMessageFromItems } from "./assistantInbound";
 import { MediaWorkbench } from "./mediaWorkbench";
 import type { ExportRequest } from "./mediaTypes";
 import { writeStderr } from "./stdio";
@@ -21,7 +24,7 @@ import { pathToFileURL } from "node:url";
 
 import type * as http from "node:http";
 
-  import {
+import {
   BRIDGE_HOST,
   BRIDGE_PORT,
   startBridgeServer,
@@ -51,7 +54,7 @@ import { ConnectionState } from "./protocol";
 import { runtimeInfo } from "./runtimeInfo";
 import { registerProtocolClient } from "./protocolClient";
 import { SidecarProcess, resolveRepoRoot } from "./sidecar";
-import { resourcesRoot } from "./paths";
+import { agentSkillPath, resolveMediaBinDir, resourcesRoot } from "./paths";
 import { openSettingsWindow } from "./settingsWindow";
 import { TaskTracker } from "./taskTracker";
 import { TaskProgressRelay } from "./taskProgressRelay";
@@ -88,6 +91,8 @@ import { createQuitHandler } from "./quitSequence";
 const LOCAL_THUMB_SCHEME = "downany-thumb";
 
 let mediaWorkbench: MediaWorkbench | undefined;
+let agentChat: AgentChatService | undefined;
+const sidecarEventListeners = new Set<(event: { event: string; payload: Record<string, unknown> }) => void>();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "downany-media", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
@@ -262,6 +267,23 @@ function payloadToItem(payload: DeepLinkAddPayload): BridgeEnqueueItem {
   };
 }
 
+const pendingAssistantMessages: string[] = [];
+let assistantReady = false;
+
+function deliverAssistantMessage(text: string): void {
+  if (!text) return;
+  if (!mainWindow) {
+    if (app.isReady()) createWindow();
+  } else {
+    focusMainWindow();
+  }
+  if (!assistantReady || !mainWindow) {
+    pendingAssistantMessages.push(text);
+    return;
+  }
+  mainWindow.webContents.send("app:agentInbound", text);
+}
+
 function enqueueFromExternal(items: BridgeEnqueueItem[]): void {
   const unique = dedupeItems(items);
   if (unique.length === 0) return;
@@ -271,7 +293,7 @@ function enqueueFromExternal(items: BridgeEnqueueItem[]): void {
     return;
   }
 
-  void flushEnqueueItems(unique);
+  deliverAssistantMessage(assistantMessageFromItems(unique));
 }
 
 function extractTaskIds(result: unknown): string[] {
@@ -393,7 +415,7 @@ async function flushPendingEnqueue(): Promise<void> {
   if (pendingEnqueueItems.length === 0) return;
   if (!sidecarReady || !sidecar) return;
   const items = pendingEnqueueItems.splice(0, pendingEnqueueItems.length);
-  await flushEnqueueItems(items);
+  deliverAssistantMessage(assistantMessageFromItems(items));
 }
 
 function currentRuntimeInfo() {
@@ -744,6 +766,9 @@ async function startSidecar(): Promise<void> {
     }
   });
   sidecar.on("event", (event: { event: string; payload: Record<string, unknown> }) => {
+    for (const listener of [...sidecarEventListeners]) {
+      try { listener(event); } catch { /* 助手订阅失败不影响任务进度转发 */ }
+    }
     const name = event.event;
     if (name === "task.progress") {
       taskProgressRelay.enqueue(event);
@@ -907,7 +932,7 @@ function registerIpc(): void {
     return telegramController;
   });
   mediaWorkbench = new MediaWorkbench({
-    dataDir: resolveDownanyDataDir(process.env, process.platform, app.getPath("home")), binDir: path.join(resourcesRoot(__dirname), "bin"),
+    dataDir: resolveDownanyDataDir(process.env, process.platform, app.getPath("home")), binDir: resolveMediaBinDir(__dirname),
     lookup: async (id) => {
       if (sidecarStartup) await sidecarStartup;
       const result = await sidecar?.request("app.getSnapshot", {}) as { tasks?: { id: string; status: string; file_path: string }[] } | undefined;
@@ -927,6 +952,41 @@ function registerIpc(): void {
   ipcMain.handle("media:cancel", (_event, id: unknown) => mediaWorkbench!.cancel(id));
   ipcMain.handle("media:open", async (_event, taskId: unknown, fileId: unknown, reveal: unknown) => {
     try { const filePath = await mediaWorkbench!.filePath(taskId, fileId); if (reveal === true) shell.showItemInFolder(filePath); else { const error = await shell.openPath(filePath); if (error) throw Error("open_failed"); } } catch { throw Error("文件不存在或无法打开"); }
+  });
+  agentChat = new AgentChatService({
+    dataDir: downanyDataDir(),
+    codec: safeStorage,
+    sidecarRequest: async (method, payload) => {
+      if (sidecarStartup) await sidecarStartup;
+      if (!sidecar || engineActivating || isQuitting) throw new Error("下载服务未就绪，请稍后重试");
+      return sidecar.request(method, payload);
+    },
+    onSidecarEvent: (handler) => {
+      sidecarEventListeners.add(handler);
+      return () => { sidecarEventListeners.delete(handler); };
+    },
+    openPath: async (target, reveal) => {
+      if (reveal) {
+        shell.showItemInFolder(target);
+        return;
+      }
+      const err = await shell.openPath(target);
+      if (err) throw new Error(err);
+    },
+    skillText: (() => {
+      try { return fs.readFileSync(agentSkillPath(__dirname), "utf8"); } catch { return ""; }
+    })(),
+    log: (message) => writeStderr(`${message}\n`),
+  });
+  ipcMain.handle("chat:getEndpoint", (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("仅主窗口可使用助手");
+    return agentChat!.getEndpoint();
+  });
+  ipcMain.handle("chat:getConfig", () => agentChat!.getConfig());
+  ipcMain.handle("chat:saveConfig", (_event, input: AgentChatConfigInput) => agentChat!.saveConfig(input));
+  ipcMain.handle("chat:takeInbound", () => {
+    assistantReady = true;
+    return pendingAssistantMessages.splice(0, pendingAssistantMessages.length);
   });
   ipcMain.handle("sidecar:request", async (_evt, method: string, payload: unknown) => {
     if (sidecarStartup) {
@@ -1135,6 +1195,7 @@ app.on("before-quit", createQuitHandler(async () => {
   clipboardWatcher.stop();
   tray.disable();
   stopBridge();
+  await agentChat?.close();
   await engineUpdater?.stop();
   try {
     // Telegram worker 的 lease/终态写入必须先于 Sidecar shutdown，避免

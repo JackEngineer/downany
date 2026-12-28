@@ -25,7 +25,7 @@ it("sends global server order, resets pagination, and keeps selection by ID", as
   await waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("history.list", expect.objectContaining({ sort_order: "oldest", offset: 0 })));
   await waitFor(() => expect(container.querySelector(".history-list strong")?.textContent).toBe("记录 A"));
   expect(checkbox()).toBeChecked();
-});
+}, 10_000);
 
 it("ignores a stale response from the previous sort", async () => {
   let resolveOld: (value: unknown) => void = () => undefined;

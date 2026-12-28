@@ -11,6 +11,7 @@ import {
   bundledSidecarPath,
   defaultDevPython,
   platformExecutable,
+  resolveMediaBinDir,
   resolveRepoRoot,
   resolveSidecarLaunch,
 } from "./paths";
@@ -159,5 +160,11 @@ describe("Windows Sidecar proxy environment", () => {
 
     expect(launch.env.no_proxy).toBe("example.internal");
     expect(launch.env.NO_PROXY).toBeUndefined();
+  });
+});
+
+describe("resolveMediaBinDir", () => {
+  it("uses DOWNANY_BIN_DIR in development when bundled tools are absent", () => {
+    expect(resolveMediaBinDir(__dirname, { DOWNANY_BIN_DIR: "/opt/homebrew/bin" })).toBe("/opt/homebrew/bin");
   });
 });

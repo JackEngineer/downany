@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, replace
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from src.core.download_manager import (
     DownloadManager,
@@ -38,6 +38,11 @@ from src.sidecar.paths import AppPaths
 from src.sidecar.protocol import ErrorCode, EventName, Method
 from src.sidecar.ytdlp_health import check_ytdlp_health
 from src.utils.logger import setup_logger
+
+if TYPE_CHECKING:
+    # 运行时不可导入：harness_service → src.harness.runner 反向导入本模块的
+    # _normalize_inbound_url。服务实例由 server.from_paths 注入 HandlerContext。
+    from src.sidecar.harness_service import HarnessService
 
 # SearchEngine / url_parser / diagnostics import yt-dlp. Defer until those methods run
 # so Sidecar module import stays on the hello/ping fast path.
@@ -85,7 +90,12 @@ _ENGINE_FROZEN_ALLOWED = frozenset({
     Method.UPDATER_GET_ENGINE_STATE.value,
     Method.UPDATER_CHECK_HEALTH.value,
     Method.UPDATER_UNFREEZE_ENGINE.value,
+    Method.HARNESS_LIST_PROCESSORS.value,
+    Method.HARNESS_GET_RUN.value,
+    Method.HARNESS_LIST_RUNS.value,
+    Method.HARNESS_CANCEL_RUN.value,
 })
+_HARNESS_SHUTDOWN_TIMEOUT = 5.0
 
 
 def _normalize_inbound_url(url: str) -> str:
@@ -181,6 +191,7 @@ class HandlerContext:
         telegram: Optional[TelegramDeliveryService] = None,
         *,
         last_migration: Optional[Dict[str, Any]] = None,
+        harness: Optional["HarnessService"] = None,
     ):
         self.config = config
         self.db = db
@@ -188,6 +199,7 @@ class HandlerContext:
         self.emit_event = emit_event
         self.paths = paths
         self.telegram = telegram
+        self.harness = harness
         self.last_migration = last_migration
         self.shutdown_requested = False
         self._parse_jobs: Dict[str, _ParseJob] = {}
@@ -286,6 +298,11 @@ def dispatch(ctx: HandlerContext, method: str, payload: Dict[str, Any]) -> Dict[
         Method.TELEGRAM_CANCEL_PENDING.value: _telegram_cancel_pending,
         Method.TELEGRAM_GET_TARGET_BLOCK.value: _telegram_get_target_block,
         Method.TELEGRAM_CLEAR_TARGET_BLOCK.value: _telegram_clear_target_block,
+        Method.HARNESS_LIST_PROCESSORS.value: _harness_list_processors,
+        Method.HARNESS_RUN.value: _harness_run,
+        Method.HARNESS_GET_RUN.value: _harness_get_run,
+        Method.HARNESS_LIST_RUNS.value: _harness_list_runs,
+        Method.HARNESS_CANCEL_RUN.value: _harness_cancel_run,
     }
     tracked = (
         method not in _ENGINE_FROZEN_ALLOWED or method == Method.APP_SHUTDOWN.value
@@ -325,6 +342,8 @@ def _get_snapshot(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any
 def _shutdown(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
     if not ctx.cancel_parse_jobs():
         raise HandlerError(ErrorCode.INTERNAL, "无法停止链接解析，请重试", retryable=True)
+    if ctx.harness is not None and not ctx.harness.shutdown(timeout_sec=_HARNESS_SHUTDOWN_TIMEOUT):
+        logger.warning("后处理未在关闭时限内全部停止")
     ctx.manager.stop()
     ctx.shutdown_requested = True
     return {"ok": True}
@@ -1327,6 +1346,62 @@ def _telegram_get_target_block(ctx: HandlerContext, payload: Dict[str, Any]) -> 
 
 def _telegram_clear_target_block(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"cleared": _telegram_service(ctx).clear_target_block(str(payload.get("accountId") or ""), str(payload.get("targetChatId") or ""))}
+
+
+def _harness_service(ctx: HandlerContext) -> "HarnessService":
+    if ctx.harness is None:
+        raise HandlerError(ErrorCode.NOT_IMPLEMENTED, "后处理服务尚未启动")
+    return ctx.harness
+
+
+def _require_run_id(payload: Dict[str, Any]) -> str:
+    run_id = payload.get("runId")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise HandlerError(ErrorCode.INVALID_PARAMS, "缺少 runId")
+    return run_id.strip()
+
+
+def _harness_list_processors(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {"processors": _harness_service(ctx).describe_processors()}
+
+
+def _harness_run(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    service = _harness_service(ctx)
+    task = ctx.manager.get_task(_require_task_id(payload))
+    if task is None:
+        raise HandlerError(ErrorCode.INVALID_PARAMS, "任务不存在")
+    raw_steps = payload.get("steps")
+    run_id = payload.get("runId")
+    if run_id is not None and not isinstance(run_id, str):
+        raise HandlerError(ErrorCode.INVALID_PARAMS, "runId 无效")
+    try:
+        steps = service.parse_steps(raw_steps if raw_steps is not None else ctx.config.get_harness_steps())
+        return service.run_task_post_process(task, steps, run_id=(run_id or "").strip() or None)
+    except ValueError as exc:
+        raise HandlerError(ErrorCode.INVALID_PARAMS, str(exc)) from exc
+
+
+def _harness_get_run(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    run = _harness_service(ctx).get_run(_require_run_id(payload))
+    if run is None:
+        raise HandlerError(ErrorCode.INVALID_PARAMS, "未找到后处理记录")
+    return run
+
+
+def _harness_list_runs(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    task_id = payload.get("taskId")
+    try:
+        limit = int(payload.get("limit") or 20)
+    except (TypeError, ValueError) as exc:
+        raise HandlerError(ErrorCode.INVALID_PARAMS, "limit 无效") from exc
+    runs = _harness_service(ctx).list_runs(
+        task_id=str(task_id).strip() if task_id else None, limit=limit,
+    )
+    return {"runs": runs}
+
+
+def _harness_cancel_run(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {"cancelled": _harness_service(ctx).cancel_run(_require_run_id(payload))}
 
 
 def _check_ytdlp(ctx: HandlerContext, payload: Dict[str, Any]) -> Dict[str, Any]:

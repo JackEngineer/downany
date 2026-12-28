@@ -34,6 +34,7 @@ describe("submitAddText playlist candidates", () => {
     };
     useAppStore.setState({
       pendingAddUrls: null,
+      pendingAgentMessage: null,
       settings,
       tasks: [],
       toasts: [],
@@ -41,15 +42,27 @@ describe("submitAddText playlist candidates", () => {
   });
 
   afterEach(() => {
-    useAppStore.setState({ pendingAddUrls: null, toasts: [] });
+    useAppStore.setState({ pendingAddUrls: null, pendingAgentMessage: null, toasts: [] });
   });
 
-  it("opens confirmation for a bare Bilibili video even with auto-start enabled", async () => {
+  it("hands links with automatic login to the assistant instead of the dialog", async () => {
+    const urls = ["https://www.bilibili.com/video/BV1abc", "https://example.com/video.mp4"];
+
+    await expect(submitAddText(`看看 ${urls[0]} 和 ${urls[1]}`)).resolves.toEqual(urls);
+
+    expect(useAppStore.getState().pendingAgentMessage).toEqual({ id: expect.any(Number), text: urls.join("\n") });
+    expect(useAppStore.getState().pendingAddUrls).toBeNull();
+    expect(requestMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the confirmation dialog for an explicit login choice", async () => {
     const url = "https://www.bilibili.com/video/BV1abc";
 
-    await expect(submitAddText(url)).resolves.toEqual([url]);
+    await expect(submitAddText(url, "inherit")).resolves.toEqual([url]);
 
     expect(useAppStore.getState().pendingAddUrls).toEqual([url]);
+    expect(useAppStore.getState().pendingAddLoginMode).toBe("inherit");
+    expect(useAppStore.getState().pendingAgentMessage).toBeNull();
     expect(requestMock).not.toHaveBeenCalled();
   });
 
@@ -97,7 +110,7 @@ describe("submitAddText playlist candidates", () => {
       .mockResolvedValueOnce({ ready: true })
       .mockResolvedValueOnce({ taskIds: ["task-1"] })
       .mockRejectedValueOnce(new Error("snapshot offline"));
-    await submitAddText("https://example.com/video.mp4");
+    await submitAddText("https://example.com/video.mp4", "none");
     expect(requestMock.mock.calls.filter(([method]) => method === "download.createTasks")).toHaveLength(1);
     expect(useAppStore.getState().toasts.map(({ kind }) => kind)).toEqual(["success", "info"]);
     expect(useAppStore.getState().toasts.map(({ title }) => title)).not.toContain("添加失败");
@@ -105,7 +118,7 @@ describe("submitAddText playlist candidates", () => {
 
   it("keeps raw exceptions out of creation errors", async () => {
     requestMock.mockRejectedValue(new Error("Cookie: fake-secret https://example.com/private C:\\private\\data"));
-    await submitAddText("https://example.com/video.mp4");
+    await submitAddText("https://example.com/video.mp4", "none");
     expect(useAppStore.getState().toasts.some(({ kind }) => kind === "error")).toBe(true);
     expect(JSON.stringify(useAppStore.getState().toasts)).not.toMatch(/fake-secret|example.com\/private|private\\\\data/);
   });

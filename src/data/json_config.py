@@ -17,6 +17,30 @@ from src.core.quality import normalize_quality
 from src.core.system_proxy import detect_system_proxy
 
 VALID_POSTPROCESSING = {"none", "mp4", "mp3", "script"}
+MAX_HARNESS_STEPS = 20
+
+
+def _normalize_harness_steps(value: Any) -> list[Dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("下载后处理步骤必须是数组")
+    if len(value) > MAX_HARNESS_STEPS:
+        raise ValueError(f"下载后处理步骤最多 {MAX_HARNESS_STEPS} 个")
+    steps: list[Dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("下载后处理步骤格式无效")
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("下载后处理步骤缺少名称")
+        step: Dict[str, Any] = {"name": name.strip()}
+        if "params" in item and item["params"] is not None:
+            if not isinstance(item["params"], dict):
+                raise ValueError(f"下载后处理步骤 {name.strip()} 的参数必须是对象")
+            step["params"] = dict(item["params"])
+        steps.append(step)
+    return steps
 
 
 def _bounded_count(value: Any, *, lower: int, upper: int, fallback: int) -> int:
@@ -83,6 +107,8 @@ class JsonConfig:
             "download_sections": "",
             "sponsorblock_remove": "",
             "telemetry_enabled": False,
+            "harness_auto_run": False,
+            "harness_steps": [],
             # Telegram stores routing metadata only.  The Bot Token is owned
             # by Electron's credential vault and must never enter this file.
             "telegram_account_id": "",
@@ -313,6 +339,12 @@ class JsonConfig:
             next_data.get("sponsorblock_remove", "") or ""
         )
         next_data["telemetry_enabled"] = bool(next_data.get("telemetry_enabled", False))
+        next_data["harness_auto_run"] = bool(next_data.get("harness_auto_run", False))
+        next_data["harness_steps"] = (
+            _normalize_harness_steps(partial["harness_steps"])
+            if "harness_steps" in partial
+            else self.get_harness_steps()
+        )
         next_data["download_dir"] = str(next_data.get("download_dir") or self._default_download_dir())
 
         if next_data["proxy_enabled"] and not next_data["proxy_url"].strip():
@@ -385,6 +417,15 @@ class JsonConfig:
 
     def is_telemetry_enabled(self) -> bool:
         return bool(self._data.get("telemetry_enabled", False))
+
+    def is_harness_auto_run(self) -> bool:
+        return bool(self._data.get("harness_auto_run", False))
+
+    def get_harness_steps(self) -> list[Dict[str, Any]]:
+        try:
+            return _normalize_harness_steps(self._data.get("harness_steps"))
+        except ValueError:
+            return []
 
     def get_postprocessing(self) -> str:
         value = str(self._data.get("postprocessing", "none")).strip().lower()

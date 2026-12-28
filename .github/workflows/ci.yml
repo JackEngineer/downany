@@ -39,7 +39,7 @@ jobs:
         # Sidecar subprocess tests have hung Windows CI before; keep them isolated.
         run: pytest tests/sidecar -q --timeout=60 --tb=short
       - name: Run pytest (core data cli)
-        run: pytest tests/core tests/data tests/cli -q --timeout=60 --tb=short
+        run: pytest tests/core tests/data tests/cli tests/harness -q --timeout=60 --tb=short
 
   desktop:
     strategy:

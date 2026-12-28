@@ -15,18 +15,53 @@ beforeEach(()=>{localStorage.clear();setLocale("zh-CN");inspect.mockReset().mock
 Object.defineProperty(HTMLMediaElement.prototype,"pause",{configurable:true,value:vi.fn()});Object.defineProperty(HTMLMediaElement.prototype,"load",{configurable:true,value:vi.fn()});
 Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
 Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
-window.api={platform:"darwin",request,media:{inspect,jobs:vi.fn().mockResolvedValue([]),export:exportMedia,cancel,open:vi.fn().mockResolvedValue(undefined)},onHighlightTask:()=>()=>undefined,onEvent:()=>()=>undefined,openSettings:vi.fn(),openExtractWindow:vi.fn().mockResolvedValue(undefined)} as unknown as DesktopApi;
-useAppStore.setState({tasks:[first,second],settings:settingsFixture(),connection:"connected",filter:"all",searchMode:"filter",searchQuery:"",sortOrder:"oldest",toasts:[],addFocusSignal:0,pendingAddUrls:null});});
+window.api={platform:"darwin",request,media:{inspect,jobs:vi.fn().mockResolvedValue([]),export:exportMedia,cancel,open:vi.fn().mockResolvedValue(undefined)},onHighlightTask:()=>()=>undefined,onEvent:()=>()=>undefined,openSettings:vi.fn(),openExtractWindow:vi.fn().mockResolvedValue(undefined),showItemInFolder:vi.fn().mockResolvedValue(undefined),chat:{getConfig:vi.fn().mockResolvedValue({baseUrl:"",model:"",hasApiKey:false}),saveConfig:vi.fn(),getEndpoint:vi.fn().mockResolvedValue({url:"http://127.0.0.1:43210/api/chat",token:"a".repeat(64)})}} as unknown as DesktopApi;
+useAppStore.setState({tasks:[first,second],settings:settingsFixture(),connection:"connected",filter:"all",searchMode:"filter",searchQuery:"",sortOrder:"oldest",toasts:[],addFocusSignal:0,pendingAddUrls:null,pendingAgentMessage:null});});
+const openTasks=()=>fireEvent.click(screen.getByRole("button",{name:/^全部任务/}));
+const renderTasks=()=>{const view=render(<TaskWorkbench/>);openTasks();return view;};
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
+describe("assistant as the main entry",()=>{
+ it("opens on the assistant with the composer focused and no separate new-download button",async()=>{
+  render(<TaskWorkbench/>);
+  const navigation=within(screen.getByRole("navigation",{name:"主要视图"}));
+  expect(navigation.getAllByRole("button")[0]).toHaveAccessibleName("助手");
+  expect(navigation.getByRole("button",{name:"助手"})).toHaveAttribute("aria-current","page");
+  expect(screen.getByRole("region",{name:"下载助手"})).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"新建下载"})).not.toBeInTheDocument();
+  await waitFor(()=>expect(screen.getByRole("textbox",{name:"给助手发消息"})).toHaveFocus());
+  openTasks();
+  fireEvent.click(screen.getByRole("button",{name:"新建下载"}));
+  expect(await screen.findByRole("dialog",{name:"新建下载"})).toBeInTheDocument();
+ });
+ it("switches to the assistant and sends a handed-over message",async()=>{
+  const fetchMock=vi.fn().mockResolvedValue(new Response('data: {"type":"start"}\n\ndata: {"type":"finish"}\n\ndata: [DONE]\n\n',{status:200,headers:{"Content-Type":"text/event-stream","x-vercel-ai-ui-message-stream":"v1"}}));
+  vi.stubGlobal("fetch",fetchMock);
+  renderTasks();
+  expect(screen.queryByRole("region",{name:"下载助手"})).not.toBeInTheDocument();
+  act(()=>useAppStore.getState().sendToAgent("https://youtu.be/a"));
+  expect(await screen.findByRole("region",{name:"下载助手"})).toBeInTheDocument();
+  await waitFor(()=>expect(fetchMock).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).messages[0].parts[0]).toEqual({type:"text",text:"https://youtu.be/a"});
+  expect(await screen.findByText("https://youtu.be/a")).toBeInTheDocument();
+  vi.unstubAllGlobals();
+ });
+ it("uses Cmd+N to focus the assistant composer instead of opening the dialog",async()=>{
+  renderTasks();
+  fireEvent.keyDown(window,{key:"n",metaKey:true});
+  expect(screen.getByRole("region",{name:"下载助手"})).toBeInTheDocument();
+  await waitFor(()=>expect(screen.getByRole("textbox",{name:"给助手发消息"})).toHaveFocus());
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ });
+});
 describe("production task workbench",()=>{
  it.each([['network','M20 7v5h-5'],['access_denied','M14 5h5v5M19 5l-8 8'],['media_tools_missing','M14 5h5v5M19 5l-8 8']])("uses the action icon for failure %s",(error_code,path)=>{
   useAppStore.setState({tasks:[taskFixture({status:"failed",error_code})]});
-  const view=render(<TaskWorkbench/>);
+  const view=renderTasks();
   expect(view.container.querySelector('.current-inspector .action-row > .primary svg path')).toHaveAttribute('d',path);
  });
  it("keeps navigation and real progress available without an unfinished preview",()=>{
   useAppStore.setState({tasks:[taskFixture({id:"current",title:"正在下载",status:"downloading",progress:32,total_bytes:1000,downloaded_bytes:320})]});
-  const view=render(<TaskWorkbench/>);
+  const view=renderTasks();
   expect(screen.getByRole("navigation",{name:"主要视图"})).toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","32");
   expect(view.container.querySelector(".video-shell")).toBeNull();
@@ -38,7 +73,7 @@ describe("production task workbench",()=>{
  });
  it("does not present stale speed or remaining time for paused downloads",()=>{
   useAppStore.setState({tasks:[taskFixture({status:"paused",progress:23,speed:"2 MiB/s",eta:"00:30"})]});
-  render(<TaskWorkbench/>);
+  renderTasks();
   expect(screen.queryByText(/2 MiB\/s/)).not.toBeInTheDocument();
   expect(screen.queryByText(/00:30/)).not.toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","23");
@@ -47,7 +82,7 @@ describe("production task workbench",()=>{
   expect(screen.getByText("进度已保留，可以继续下载。")).toBeInTheDocument();
  });
  it("returns from a secondary page through a status filter",()=>{
-  render(<TaskWorkbench/>);
+  renderTasks();
   const navigation=within(screen.getByRole("navigation",{name:"主要视图"}));
   fireEvent.click(navigation.getByRole("button",{name:"队列"}));
   expect(navigation.getByRole("button",{name:"队列"})).toHaveAttribute("aria-current","page");
@@ -56,9 +91,24 @@ describe("production task workbench",()=>{
   expect(screen.getByRole("button",{name:/^已完成/})).toHaveAttribute("aria-pressed","true");
   expect(screen.getByRole("button",{name:"选择任务 第一段"})).toBeInTheDocument();
  });
+ it("switches to the assistant and back without losing the task list",async()=>{
+  renderTasks();
+  const navigation=within(screen.getByRole("navigation",{name:"主要视图"}));
+  fireEvent.click(navigation.getByRole("button",{name:"助手"}));
+  expect(navigation.getByRole("button",{name:"助手"})).toHaveAttribute("aria-current","page");
+  expect(await screen.findByRole("region",{name:"下载助手"})).toBeInTheDocument();
+  expect(screen.queryByRole("textbox",{name:"搜索任务"})).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox",{name:"给助手发消息"}),{target:{value:"草稿"}});
+  fireEvent.click(screen.getByRole("button",{name:/^全部任务/}));
+  expect(screen.getByRole("button",{name:"选择任务 第一段"})).toBeInTheDocument();
+  expect(screen.queryByRole("region",{name:"下载助手"})).not.toBeInTheDocument();
+  fireEvent.click(navigation.getByRole("button",{name:"助手"}));
+  expect(screen.getByRole("textbox",{name:"给助手发消息"})).toHaveValue("草稿");
+  expect(useAppStore.getState().tasks).toHaveLength(2);
+ });
  it("offers the existing add dialog for an empty library without creating a task",async()=>{
   useAppStore.setState({tasks:[]});
-  render(<TaskWorkbench/>);
+  renderTasks();
   const empty=within(screen.getByRole("main"));
   expect(empty.getByRole("heading",{name:"还没有下载任务"})).toBeInTheDocument();
   expect(empty.queryByRole("button",{name:"显示全部任务"})).not.toBeInTheDocument();
@@ -71,7 +121,7 @@ describe("production task workbench",()=>{
   expect(request).not.toHaveBeenCalledWith("download.createTasks",expect.anything());
  });
  it.each(["search","status","attention"])("restores existing tasks from an empty %s result",async reason=>{
-  render(<TaskWorkbench/>);
+  renderTasks();
   if(reason==="attention")fireEvent.click(screen.getByRole("button",{name:/^需处理/}));
   act(()=>useAppStore.setState({searchQuery:reason==="search"?"no-such-task":"第一段",filter:reason==="status"?"active":"all"}));
   const empty=within(screen.getByRole("main"));
@@ -87,13 +137,13 @@ describe("production task workbench",()=>{
  });
  it("keeps the first visible task selected when the stored selection is stale",async()=>{
   localStorage.setItem("downany.selected-task","removed-task");
-  render(<TaskWorkbench/>);
+  renderTasks();
   expect(await screen.findByRole("heading",{name:"第一段"})).toBeInTheDocument();
   expect(screen.queryByRole("heading",{name:"还没有下载任务"})).not.toBeInTheDocument();
  });
  it("translates both empty states when the locale changes",()=>{
   useAppStore.setState({tasks:[]});
-  render(<TaskWorkbench/>);
+  renderTasks();
   act(()=>setLocale("en"));
   let empty=within(screen.getByRole("main"));
   expect(empty.getByRole("heading",{name:"No downloads yet"})).toBeInTheDocument();
@@ -104,11 +154,11 @@ describe("production task workbench",()=>{
   expect(empty.getByRole("button",{name:"Show all tasks"})).toBeInTheDocument();
  });
  it("uses reliable host names without exposing URL credentials or signed query strings",()=>{expect(sourceName(first)).toBe("media.example.com");expect(sourceName({...first,url:"javascript:alert(1)"})).toBe("来源待确认");expect(sourceName({...first,url:"file:///safe/a.mp4"})).toBe("本地文件");});
- it("shows completed details and local preview without autoplay",async()=>{const view=render(<TaskWorkbench/>);await screen.findByText("one.mp4");expect(screen.getByRole("heading",{name:"第一段"})).toBeInTheDocument();expect(view.container.querySelector("video")).not.toHaveAttribute("autoplay");expect(view.container.textContent).not.toContain("token=secret");});
- it("ignores a late metadata reply after switching tasks",async()=>{let resolve!: (v:MediaInfo)=>void;inspect.mockImplementation(id=>id==="one"?new Promise(r=>{resolve=r}):Promise.resolve(info(id)));render(<TaskWorkbench/>);fireEvent.click(screen.getByRole("button",{name:"选择任务 第二段"}));await screen.findByText("two.mp4");await act(async()=>resolve(info("one")));expect(screen.queryByText("one.mp4")).not.toBeInTheDocument();});
- it("searches names and domains and supports arrow key task selection",async()=>{render(<TaskWorkbench/>);await screen.findByText("one.mp4");fireEvent.change(screen.getByRole("textbox",{name:"搜索任务"}),{target:{value:"media.example.com"}});expect(screen.queryByRole("button",{name:"选择任务 第二段"})).not.toBeInTheDocument();fireEvent.change(screen.getByRole("textbox",{name:"搜索任务"}),{target:{value:""}});const row=screen.getByRole("button",{name:"选择任务 第一段"});row.focus();fireEvent.keyDown(row,{key:"ArrowDown"});expect(screen.getByRole("button",{name:"选择任务 第二段"})).toHaveFocus();});
- it("distinguishes processing and missing local files",async()=>{expect(taskState(taskFixture({status:"downloading",progress:100}))).toBe("正在处理与校验");inspect.mockResolvedValue({...info("one"),files:[],error:"missing_or_unsupported"});render(<TaskWorkbench/>);await screen.findByText("本地文件缺失或暂不支持预览");expect(screen.getByRole("button",{name:"播放视频"})).toBeDisabled();});
- it("exposes download progress and blocks repeated primary actions while one is pending",async()=>{let release!:()=>void;const downloading=taskFixture({id:"dl",title:"下载中任务",status:"downloading",progress:47.6,downloaded_bytes:476,total_bytes:1000});request.mockImplementation(method=>method==="download.pause"?new Promise<void>(r=>{release=r}):Promise.resolve(method==="app.getSnapshot"?{tasks:[downloading],settings:settingsFixture()}:{}));useAppStore.setState({tasks:[downloading]});render(<TaskWorkbench/>);const bar=screen.getByRole("progressbar");expect(bar).toHaveAttribute("aria-valuenow","47");expect(bar).toHaveAccessibleName("下载中");const pause=screen.getByRole("button",{name:"暂停"});fireEvent.click(pause);fireEvent.click(pause);expect(pause).toHaveAttribute("aria-busy","true");expect(pause).not.toBeDisabled();expect(request.mock.calls.filter(([m])=>m==="download.pause")).toHaveLength(1);await act(async()=>release());await waitFor(()=>expect(pause).not.toHaveAttribute("aria-busy"));});
- it("keeps login recovery explicit and does not turn it into an automatic retry",async()=>{useAppStore.setState({tasks:[taskFixture({id:"login",status:"failed",error_code:"need_login"})]});render(<TaskWorkbench/>);fireEvent.click(screen.getByRole("button",{name:"打开网页登录"}));await waitFor(()=>expect(window.api.openExtractWindow).toHaveBeenCalled());expect(request).not.toHaveBeenCalledWith("download.retry",expect.anything());});
- it("submits bounded editing values and shows rejection rather than simulated success",async()=>{exportMedia.mockRejectedValue(new Error("denied"));render(<TaskWorkbench/>);await screen.findByText("one.mp4");fireEvent.click(screen.getByRole("button",{name:"编辑副本"}));fireEvent.change(screen.getByLabelText("起点秒数"),{target:{value:"2"}});fireEvent.change(screen.getByLabelText("终点秒数"),{target:{value:"5"}});fireEvent.click(screen.getByRole("button",{name:"导出副本"}));await waitFor(()=>expect(exportMedia).toHaveBeenCalledWith({taskId:"one",fileId:"original",kind:"clip",start:2,end:5}));expect(await screen.findByRole("alert")).toHaveTextContent("未能开始导出");expect(screen.queryByText("副本已保存")).not.toBeInTheDocument();});
+ it("shows completed details and local preview without autoplay",async()=>{const view=renderTasks();await screen.findByText("one.mp4");expect(screen.getByRole("heading",{name:"第一段"})).toBeInTheDocument();expect(view.container.querySelector("video")).not.toHaveAttribute("autoplay");expect(view.container.textContent).not.toContain("token=secret");});
+ it("ignores a late metadata reply after switching tasks",async()=>{let resolve!: (v:MediaInfo)=>void;inspect.mockImplementation(id=>id==="one"?new Promise(r=>{resolve=r}):Promise.resolve(info(id)));renderTasks();fireEvent.click(screen.getByRole("button",{name:"选择任务 第二段"}));await screen.findByText("two.mp4");await act(async()=>resolve(info("one")));expect(screen.queryByText("one.mp4")).not.toBeInTheDocument();});
+ it("searches names and domains and supports arrow key task selection",async()=>{renderTasks();await screen.findByText("one.mp4");fireEvent.change(screen.getByRole("textbox",{name:"搜索任务"}),{target:{value:"media.example.com"}});expect(screen.queryByRole("button",{name:"选择任务 第二段"})).not.toBeInTheDocument();fireEvent.change(screen.getByRole("textbox",{name:"搜索任务"}),{target:{value:""}});const row=screen.getByRole("button",{name:"选择任务 第一段"});row.focus();fireEvent.keyDown(row,{key:"ArrowDown"});expect(screen.getByRole("button",{name:"选择任务 第二段"})).toHaveFocus();});
+ it("distinguishes processing and missing local files",async()=>{expect(taskState(taskFixture({status:"downloading",progress:100}))).toBe("正在处理与校验");inspect.mockResolvedValue({...info("one"),files:[],error:"missing_or_unsupported"});renderTasks();await screen.findByText("本地文件缺失或暂不支持预览");expect(screen.getByRole("button",{name:"播放视频"})).toBeDisabled();});
+ it("exposes download progress and blocks repeated primary actions while one is pending",async()=>{let release!:()=>void;const downloading=taskFixture({id:"dl",title:"下载中任务",status:"downloading",progress:47.6,downloaded_bytes:476,total_bytes:1000});request.mockImplementation(method=>method==="download.pause"?new Promise<void>(r=>{release=r}):Promise.resolve(method==="app.getSnapshot"?{tasks:[downloading],settings:settingsFixture()}:{}));useAppStore.setState({tasks:[downloading]});renderTasks();const bar=screen.getByRole("progressbar");expect(bar).toHaveAttribute("aria-valuenow","47");expect(bar).toHaveAccessibleName("下载中");const pause=screen.getByRole("button",{name:"暂停"});fireEvent.click(pause);fireEvent.click(pause);expect(pause).toHaveAttribute("aria-busy","true");expect(pause).not.toBeDisabled();expect(request.mock.calls.filter(([m])=>m==="download.pause")).toHaveLength(1);await act(async()=>release());await waitFor(()=>expect(pause).not.toHaveAttribute("aria-busy"));});
+ it("keeps login recovery explicit and does not turn it into an automatic retry",async()=>{useAppStore.setState({tasks:[taskFixture({id:"login",status:"failed",error_code:"need_login"})]});renderTasks();fireEvent.click(screen.getByRole("button",{name:"打开网页登录"}));await waitFor(()=>expect(window.api.openExtractWindow).toHaveBeenCalled());expect(request).not.toHaveBeenCalledWith("download.retry",expect.anything());});
+ it("submits bounded editing values and shows rejection rather than simulated success",async()=>{exportMedia.mockRejectedValue(new Error("denied"));renderTasks();await screen.findByText("one.mp4");fireEvent.click(screen.getByRole("button",{name:"编辑副本"}));fireEvent.change(screen.getByLabelText("起点秒数"),{target:{value:"2"}});fireEvent.change(screen.getByLabelText("终点秒数"),{target:{value:"5"}});fireEvent.click(screen.getByRole("button",{name:"导出副本"}));await waitFor(()=>expect(exportMedia).toHaveBeenCalledWith({taskId:"one",fileId:"original",kind:"clip",start:2,end:5}));expect(await screen.findByRole("alert")).toHaveTextContent("未能开始导出");expect(screen.queryByText("副本已保存")).not.toBeInTheDocument();});
 });

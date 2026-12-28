@@ -133,3 +133,25 @@ it("keeps an applied removal successful if only the later snapshot refresh fails
   expect(request).toHaveBeenCalledTimes(2);
   expect(useAppStore.getState().toasts.map(({ kind }) => kind)).toEqual(["info"]);
 });
+
+describe("post-processing command", () => {
+  it("runs the default preset when no steps are configured", async () => {
+    request.mockResolvedValue({ runId: "r1", status: "pending" });
+    const { result } = renderHook(() => useTaskCommands(taskFixture({ id: "done", status: "completed" })));
+    await act(async () => { await result.current.runHarnessPostProcess(); });
+    expect(request).toHaveBeenCalledWith("harness.run", {
+      taskId: "done",
+      steps: [{ name: "probe_media" }, { name: "extract_audio" }, { name: "summarize_content" }, { name: "organize_output" }],
+    });
+    expect(useAppStore.getState().toasts.map(({ kind }) => kind)).toEqual(["info"]);
+  });
+
+  it("uses configured steps and reports a start failure", async () => {
+    useAppStore.setState({ settings: settingsFixture({ harness_steps: [{ name: "extract_audio", params: { format: "m4a" } }] }) });
+    request.mockRejectedValue(new Error("只有已完成的任务可以运行后处理"));
+    const { result } = renderHook(() => useTaskCommands(taskFixture({ id: "done", status: "completed" })));
+    await act(async () => { await result.current.runHarnessPostProcess(); });
+    expect(request).toHaveBeenCalledWith("harness.run", { taskId: "done", steps: [{ name: "extract_audio", params: { format: "m4a" } }] });
+    expect(useAppStore.getState().toasts.map(({ kind }) => kind)).toEqual(["error"]);
+  });
+});

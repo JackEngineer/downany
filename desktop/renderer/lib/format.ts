@@ -50,6 +50,8 @@ export function platformLabel(platform: string | undefined | null, locale: Local
       return t("platform.video", locale);
     case "xiaohongshu":
       return t("platform.xiaohongshu", locale);
+    case "kuaishou":
+      return t("platform.kuaishou", locale);
     case "unknown":
     case "":
       return t("platform.unknown", locale);

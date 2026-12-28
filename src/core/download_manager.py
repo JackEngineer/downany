@@ -37,6 +37,7 @@ from src.core.error_codes import (
 )
 from src.core.login_policy import effective_login_options, validate_login_mode, prefers_public_download
 from src.core.douyin_url import is_douyin_url, normalize_douyin_url
+from src.core.kuaishou_public import public_kuaishou_id
 from src.core.events import EventEmitter
 from src.core.interfaces import DownloadConfig, HistoryWriter, OutputReadySink
 from src.core.media_verifier import VerificationExpectation
@@ -1153,7 +1154,7 @@ class DownloadManager:
                 task.video_info.platform == Platform.YOUTUBE
                 or PlatformDetector.detect(task.video_info.url) == Platform.YOUTUBE
             )
-            if extract_url and not is_youtube_task and not task.requires_embedded_session and not task.options.direct_media and not (is_douyin_url(task.video_info.url) and prefers_public_download(task.options, task.video_info.url)):
+            if extract_url and not is_youtube_task and not task.requires_embedded_session and not task.options.direct_media and not (is_douyin_url(task.video_info.url) and prefers_public_download(task.options, task.video_info.url)) and not public_kuaishou_id(task.video_info.url):
                 proxy = task.options.proxy or None
                 info = VideoInfoExtractor.extract(
                     extract_url,

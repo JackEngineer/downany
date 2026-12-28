@@ -62,7 +62,7 @@ npm --prefix desktop run dev
 Windows 在仓库根执行基础回归：
 
 ```powershell
-& .\venv\Scripts\python.exe -m pytest tests/core tests/data tests/sidecar tests/cli -q
+& .\venv\Scripts\python.exe -m pytest tests/core tests/data tests/sidecar tests/cli tests/harness -q
 npm.cmd --prefix desktop test
 npm.cmd --prefix desktop run build
 node --test browser-extension/shared.test.js browser-extension/sniff-core.test.js browser-extension/bridge-timeout.test.js browser-extension/install-ui.test.js browser-extension/delivery-state.test.js

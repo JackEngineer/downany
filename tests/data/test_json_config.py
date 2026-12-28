@@ -180,3 +180,51 @@ def test_invalid_fragment_patch_does_not_change_settings(tmp_path):
     with pytest.raises(ValueError):
         cfg.update_from_dict({"concurrent_fragments": "not-a-number"})
     assert (path.read_bytes(), cfg.to_dict()) == before
+
+
+def test_old_config_without_harness_keys_gets_defaults(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"theme_mode": "light"}', encoding="utf-8")
+    cfg = JsonConfig(str(path))
+    assert cfg.is_harness_auto_run() is False
+    assert cfg.get_harness_steps() == []
+    assert cfg.to_dict()["harness_steps"] == []
+
+
+def test_harness_settings_are_normalized_and_persisted(tmp_path):
+    path = tmp_path / "config.json"
+    cfg = JsonConfig(str(path))
+    updated = cfg.update_from_dict({
+        "harness_auto_run": 1,
+        "harness_steps": [
+            {"name": " probe_media ", "extra": "dropped"},
+            {"name": "extract_audio", "params": {"format": "m4a"}},
+        ],
+    })
+    assert updated["harness_auto_run"] is True
+    assert updated["harness_steps"] == [
+        {"name": "probe_media"},
+        {"name": "extract_audio", "params": {"format": "m4a"}},
+    ]
+    again = JsonConfig(str(path))
+    assert again.is_harness_auto_run() is True
+    assert again.get_harness_steps() == updated["harness_steps"]
+
+
+@pytest.mark.parametrize(
+    "steps, message",
+    [
+        ("probe_media", "必须是数组"),
+        ([{"name": ""}], "缺少名称"),
+        ([{"params": {}}], "缺少名称"),
+        (["probe_media"], "格式无效"),
+        ([{"name": "probe_media", "params": []}], "参数必须是对象"),
+        ([{"name": "probe_media"}] * 21, "最多 20 个"),
+    ],
+)
+def test_invalid_harness_steps_are_rejected_without_mutation(tmp_path, steps, message):
+    cfg = JsonConfig(str(tmp_path / "config.json"))
+    before = cfg.to_dict()
+    with pytest.raises(ValueError, match=message):
+        cfg.update_from_dict({"harness_steps": steps})
+    assert cfg.to_dict() == before

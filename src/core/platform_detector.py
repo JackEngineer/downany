@@ -102,6 +102,12 @@ class PlatformDetector:
             # 视频 / 封面 CDN（扩展嗅探常落到这里）
             r"(?:https?://)?(?:[\w.-]+\.)?xhscdn\.com/",
         ],
+        Platform.KUAISHOU: [
+            r"(?:https?://)?(?:www\.)?kuaishou\.com/",
+            r"(?:https?://)?v\.kuaishou\.com/",
+            r"(?:https?://)?(?:[\w.-]+\.)?gifshow\.com/",
+            r"(?:https?://)?(?:[\w.-]+\.)?kwimgs\.com/",
+        ],
     }
 
     # 平台图标 (emoji)
@@ -114,6 +120,7 @@ class PlatformDetector:
         Platform.INSTAGRAM: "📷",
         Platform.PORNHUB: "🔞",
         Platform.XIAOHONGSHU: "📕",
+        Platform.KUAISHOU: "🎬",
         Platform.UNKNOWN: "🌐",
     }
 
@@ -127,6 +134,7 @@ class PlatformDetector:
         Platform.INSTAGRAM: "#E4405F",
         Platform.PORNHUB: "#FF9900",
         Platform.XIAOHONGSHU: "#FF2442",
+        Platform.KUAISHOU: "#FF4906",
         Platform.UNKNOWN: "#808080",
     }
 
@@ -173,6 +181,8 @@ class PlatformDetector:
             return Platform.BILIBILI
         if "小红书" in (title or "") or "xiaohongshu" in text or "xhslink" in text:
             return Platform.XIAOHONGSHU
+        if "快手" in (title or "") or "kuaishou" in text or "gifshow" in text:
+            return Platform.KUAISHOU
         return Platform.UNKNOWN
 
     @classmethod

@@ -169,6 +169,7 @@ def test_invalid_login_policy_rejected(tmp_path,method):
 
 @pytest.mark.parametrize('url,public', [
     ('https://www.douyin.com/video/123456', True),
+    ('https://www.kuaishou.com/short-video/3xabc123', True),
     ('https://x.com/example/status/123456', True),
     ('https://www.youtube.com/watch?v=existing', False),
     ('https://www.bilibili.com/video/BVexisting', False),

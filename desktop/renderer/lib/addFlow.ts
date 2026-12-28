@@ -51,18 +51,23 @@ export async function createTasksAndRefresh(
 
 /**
  * 统一添加入口：
+ * - 自动登录方式 → 交给下载助手，由对话直接开始下载
  * - 关闭自动开始 → 解析确认
  * - 播放列表/合集 URL → 即使自动开始也先进确认窗（选集）
  * - 其余自动开始 → 直入队（Sidecar 对 playlist URL 仍会兜底展开）
  */
 export async function submitAddText(raw: string, loginMode: TaskLoginMode = "auto"): Promise<string[]> {
-  const { pushToast, settings, setPendingAddUrls } = useAppStore.getState();
+  const { pushToast, settings, setPendingAddUrls, sendToAgent } = useAppStore.getState();
   const urls = extractUrls(raw);
   if (urls.length === 0) {
     if (raw.trim()) {
       pushToast({ kind: "warning", title: t("add.none") });
     }
     return [];
+  }
+  if (loginMode === "auto") {
+    sendToAgent(urls.join("\n"));
+    return urls;
   }
   const forceConfirm =
     settings?.auto_start_downloads === false || urls.some(looksLikePlaylistUrl);

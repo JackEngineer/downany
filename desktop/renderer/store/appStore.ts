@@ -48,6 +48,7 @@ interface AppState {
   addFocusSignal: number;
   pendingAddUrls: string[] | null;
   pendingAddLoginMode: TaskLoginMode;
+  pendingAgentMessage: { id: number; text: string } | null;
   tasks: TaskSnapshot[];
   settings: AppSettings | null;
   logDir: string;
@@ -61,6 +62,8 @@ interface AppState {
   clearNetSearch: () => void;
   requestAddFocus: () => void;
   setPendingAddUrls: (urls: string[] | null, loginMode?: TaskLoginMode) => void;
+  sendToAgent: (text: string) => void;
+  consumeAgentMessage: (id: number) => void;
   setLogDir: (dir: string) => void;
   hydrateSnapshot: (snap: AppSnapshot) => void;
   invalidateSnapshotRequests: () => void;
@@ -97,6 +100,8 @@ interface PendingSnapshotRefresh {
 const pendingSnapshotRefreshes = new Set<PendingSnapshotRefresh>();
 let snapshotSequence = 0;
 let latestAppliedSnapshot = 0;
+// Ids keep increasing even after a message is consumed, so a repeated text is still a new request.
+let agentMessageSequence = 0;
 
 function rememberTaskChange(taskId: string): void {
   for (const pending of pendingSnapshotRefreshes) pending.changedTaskIds.add(taskId);
@@ -158,6 +163,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addFocusSignal: 0,
   pendingAddUrls: null,
   pendingAddLoginMode: "auto",
+  pendingAgentMessage: null,
   tasks: [],
   settings: defaultSettings,
   logDir: "",
@@ -183,6 +189,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ netSearchId: "", netSearching: false, netResults: [], netError: "", netCancelled: false, netSubmittedQuery: "", netPage: 0, netRequestedPage: 1, netHasMore: false }),
   requestAddFocus: () => set({ addFocusSignal: get().addFocusSignal + 1 }),
   setPendingAddUrls: (pendingAddUrls, loginMode = "auto") => set({ pendingAddUrls, pendingAddLoginMode: pendingAddUrls ? loginMode : "auto" }),
+  sendToAgent: (text) => {
+    const value = text.trim();
+    if (!value) return;
+    set({ pendingAgentMessage: { id: ++agentMessageSequence, text: value } });
+  },
+  consumeAgentMessage: (id) => {
+    if (get().pendingAgentMessage?.id === id) set({ pendingAgentMessage: null });
+  },
   setLogDir: (logDir) => set({ logDir }),
 
   hydrateSnapshot: (snap) => {

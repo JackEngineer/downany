@@ -72,6 +72,11 @@ class Method(str, Enum):
     TELEGRAM_CANCEL_PENDING = "telegram.cancelPending"
     TELEGRAM_GET_TARGET_BLOCK = "telegram.getTargetBlock"
     TELEGRAM_CLEAR_TARGET_BLOCK = "telegram.clearTargetBlock"
+    HARNESS_LIST_PROCESSORS = "harness.listProcessors"
+    HARNESS_RUN = "harness.run"
+    HARNESS_GET_RUN = "harness.getRun"
+    HARNESS_LIST_RUNS = "harness.listRuns"
+    HARNESS_CANCEL_RUN = "harness.cancelRun"
 
 
 class EventName(str, Enum):
@@ -91,6 +96,7 @@ class EventName(str, Enum):
     TELEGRAM_DELIVERY_SENT = "telegramDelivery.sent"
     TELEGRAM_DELIVERY_FAILED = "telegramDelivery.failed"
     TELEGRAM_DELIVERY_UNCERTAIN = "telegramDelivery.uncertain"
+    HARNESS_UPDATED = "harness.updated"
 
 
 class ErrorCode(str, Enum):

@@ -18,6 +18,9 @@
     "test:current-layout": "vite build && electron scripts/verify-current-layout.cjs"
   },
   "dependencies": {
+    "@ai-sdk/openai": "^3.0.150",
+    "@ai-sdk/react": "^3.0.355",
+    "ai": "^6.0.352",
     "http-proxy-agent": "^7.0.2",
     "https-proxy-agent": "^7.0.6",
     "proxy-from-env": "2.1.0",

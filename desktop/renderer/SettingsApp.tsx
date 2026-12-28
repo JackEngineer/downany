@@ -7,7 +7,7 @@ import { ConnectionGate } from "./components/ConnectionGate";
 import { SitesPanel } from "./components/SitesPanel";
 import { TelegramSettingsTab } from "./components/TelegramSettingsTab";
 import { ToastHost } from "./components/ToastHost";
-import { request } from "./lib/api";
+import { harnessListProcessors, request } from "./lib/api";
 import { setLocale, t, useLocale, type Locale } from "./i18n";
 import { useDocumentTheme } from "./lib/documentTheme";
 import {
@@ -15,7 +15,7 @@ import {
   subtitleModePatch,
   type SubtitleMode,
 } from "./lib/outputSettings";
-import type { AppSettings } from "./lib/types";
+import type { AppSettings, HarnessProcessor, HarnessStep } from "./lib/types";
 import { appUpdateToast, safeVersion } from "./lib/updatePresentation";
 import { startSettingsSession } from "./lib/settingsSession";
 import { useAppStore } from "./store/appStore";
@@ -135,7 +135,40 @@ function OutputTab({ draft, disabled, update }: TabProps) {
       </SettingRow>
       {mp3UsesExternalSubtitles && <p className="settings-card__note" role="status">{t("settings.mp3Subtitles", locale)}</p>}
     </SettingsGroup>
+    <HarnessSettingsGroup draft={draft} disabled={disabled} update={update} />
   </div>;
+}
+export function harnessProcessorLabel(processor: HarnessProcessor, locale: Locale): string {
+  const key = `harness.processor.${processor.name}`;
+  const label = t(key, locale);
+  return label === key ? processor.description || processor.name : label;
+}
+export function toggleHarnessStep(steps: HarnessStep[], name: string, checked: boolean, order: string[]): HarnessStep[] {
+  const kept = steps.filter(step => step.name !== name);
+  const next = checked ? [...kept, { name }] : kept;
+  return next.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+}
+function HarnessSettingsGroup({ draft, disabled, update }: Pick<TabProps, "draft" | "disabled" | "update">) {
+  const locale = useLocale();
+  const [processors, setProcessors] = useState<HarnessProcessor[] | null>(null);
+  useEffect(() => {
+    if (disabled) return;
+    let alive = true;
+    void harnessListProcessors().then(list => { if (alive) setProcessors(list); }).catch(() => { if (alive) setProcessors([]); });
+    return () => { alive = false; };
+  }, [disabled]);
+  const steps = draft.harness_steps ?? [];
+  const order = (processors ?? []).map(processor => processor.name);
+  return <SettingsGroup title={t("harness.settingsGroup", locale)}>
+    <SettingRow title={t("harness.autoRun", locale)} hint={t("harness.autoRunHint", locale)}>
+      <input type="checkbox" checked={Boolean(draft.harness_auto_run)} disabled={disabled} onChange={(e) => update({ harness_auto_run: e.target.checked })} />
+    </SettingRow>
+    <p className="settings-card__note">{t("harness.stepsHint", locale)}</p>
+    {processors?.map(processor => <SettingRow key={processor.name} title={harnessProcessorLabel(processor, locale)}>
+      <input type="checkbox" checked={steps.some(step => step.name === processor.name)} disabled={disabled} onChange={(e) => update({ harness_steps: toggleHarnessStep(steps, processor.name, e.target.checked, order) })} />
+    </SettingRow>)}
+    {processors?.length === 0 && <p className="settings-card__note" role="status">{t("harness.noProcessors", locale)}</p>}
+  </SettingsGroup>;
 }
 function NetworkTab({ draft, disabled, update }: TabProps) {
   const locale = useLocale();

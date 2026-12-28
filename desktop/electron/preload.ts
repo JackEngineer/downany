@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ConnectionState, ProtocolEvent } from "./protocol";
 import type { MediaInfo, ExportJob, ExportRequest } from "./mediaTypes";
 import type { RuntimeInfo } from "./runtimeInfo";
+import type { AgentChatConfig, AgentChatConfigInput, AgentChatEndpoint } from "./agentChatTypes";
 import type {
   TelegramConfig,
   TelegramDeliverySummary,
@@ -41,6 +42,12 @@ const api = {
     export: (input: ExportRequest): Promise<ExportJob> => ipcRenderer.invoke("media:export", input),
     cancel: (id: string): Promise<void> => ipcRenderer.invoke("media:cancel", id),
     open: (taskId: string, fileId: string, reveal = false): Promise<void> => ipcRenderer.invoke("media:open", taskId, fileId, reveal),
+  },
+  chat: {
+    getEndpoint: (): Promise<AgentChatEndpoint> => ipcRenderer.invoke("chat:getEndpoint"),
+    getConfig: (): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:getConfig"),
+    saveConfig: (input: AgentChatConfigInput): Promise<AgentChatConfig> => ipcRenderer.invoke("chat:saveConfig", input),
+    takeInbound: (): Promise<string[]> => ipcRenderer.invoke("chat:takeInbound"),
   },
   request(method: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     return ipcRenderer.invoke("sidecar:request", method, payload);
@@ -152,6 +159,11 @@ const api = {
       handler(result);
     ipcRenderer.on("app:migration", listener);
     return () => ipcRenderer.removeListener("app:migration", listener);
+  },
+  onAgentInbound(handler: (text: string) => void): () => void {
+    const listener = (_: Electron.IpcRendererEvent, text: string) => handler(text);
+    ipcRenderer.on("app:agentInbound", listener);
+    return () => ipcRenderer.removeListener("app:agentInbound", listener);
   },
   onExternalEnqueue(handler: (payload: ExternalEnqueuePayload) => void): () => void {
     const listener = (_: Electron.IpcRendererEvent, payload: ExternalEnqueuePayload) =>

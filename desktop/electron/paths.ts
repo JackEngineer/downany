@@ -16,6 +16,13 @@ export function resolveRepoRoot(fromDir: string): string {
   return candidate;
 }
 
+export function agentSkillPath(fromDir: string): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, "agent-skills", "video-download", "SKILL.md");
+  }
+  return path.join(resolveRepoRoot(fromDir), "agent-skills", "video-download", "SKILL.md");
+}
+
 export function resourcesRoot(fromDir: string): string {
   if (app.isPackaged) {
     return process.resourcesPath;
@@ -26,6 +33,14 @@ export function resourcesRoot(fromDir: string): string {
 
 export function bundledBinDir(fromDir: string): string {
   return path.join(resourcesRoot(fromDir), "bin");
+}
+
+export function resolveMediaBinDir(fromDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (app.isPackaged) {
+    return bundledBinDir(fromDir);
+  }
+  const override = (env.DOWNANY_BIN_DIR || env.VIDEODL_BIN_DIR || "").trim();
+  return override || bundledBinDir(fromDir);
 }
 
 export function platformExecutable(baseName: string): string[] {
